@@ -868,6 +868,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     43. `lists.star_nudge_at`: a plain added column, empty on every existing account.
     44. `brain_tickles` (brain.tickle_record): a new table (in _SCHEMA); nothing here, and no
         question has been asked yet.
+    45. `meetings` (meetings.py): a new table, empty; a morning meeting's page ids, no key or token.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module
 
@@ -1142,6 +1143,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
             # Step 43: the GitHub star line's stamp (lists.star_nudge_done).
             if "star_nudge_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(lists)")}:
                 conn.execute("ALTER TABLE lists ADD COLUMN star_nudge_at TEXT")
+            # Step 45: a morning meeting's pages. Not content, so a restore (which turns its grants
+            # off) leaves it, and repair finds every page the meeting ever had. Cascade, as step 32.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS meetings ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, "
+                "client_ref TEXT NOT NULL, state TEXT NOT NULL, UNIQUE(list_id, client_ref))"
+            )
             # After the rebuild: SQLite refuses to drop a table a trigger names.
             for trigger in _rev_triggers():
                 conn.execute(trigger)
