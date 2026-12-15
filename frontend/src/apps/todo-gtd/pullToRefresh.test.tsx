@@ -17,7 +17,6 @@ const api = vi.hoisted(() => ({
   todayTodos: vi.fn(),
   updateTodo: vi.fn(),
   createTodo: vi.fn(),
-  getProjectLinks: vi.fn(),
 }));
 vi.mock('./api', () => api);
 const projects = vi.hoisted(() => ({ getAssignments: vi.fn() }));
@@ -41,8 +40,8 @@ async function show(page: React.ReactNode) {
   });
 }
 
-async function touch(type: string, at: [number, number][], target: Element) {
-  const e = new Event(type, { bubbles: true, cancelable: true });
+async function touch(type: string, at: [number, number][], target: Element, cancelable = true) {
+  const e = new Event(type, { bubbles: true, cancelable });
   Object.assign(e, { touches: at.map(([clientX, clientY]) => ({ clientX, clientY })) });
   await act(async () => {
     target.dispatchEvent(e);
@@ -109,6 +108,30 @@ describe('pull to refresh', () => {
     expect(spinner()).toBeNull();
   });
 
+  it('spins until a slow list has answered, even after the meta has, and stops when it fails', async () => {
+    await show(<TodayPage />);
+    vi.useFakeTimers();
+    let answer!: (todos: unknown[]) => void;
+    api.todayTodos.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const later = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+
+    await pull(150);
+    await later(5000);
+    expect(spinner()).not.toBeNull();
+    await act(async () => answer([]));
+    await later(0);
+    expect(spinner()).toBeNull();
+
+    api.todayTodos.mockRejectedValueOnce(new Error('offline'));
+    await pull(150);
+    await later(600);
+    expect(spinner()).toBeNull();
+    expect(container.textContent).toContain("Couldn't load todos.");
+  });
+
   it('leaves every other gesture alone', async () => {
     await show(<TodayPage />);
     api.todayTodos.mockClear();
@@ -133,6 +156,17 @@ describe('pull to refresh', () => {
     );
     await touch('touchmove', [[100, 250]], container);
     await touch('touchend', [], container);
+
+    // A scroll the browser has already taken.
+    await touch('touchstart', [[100, 100]], container);
+    await touch('touchmove', [[100, 250]], container, false);
+    await touch('touchend', [], container);
+
+    // A box inside the page, scrolled down.
+    const scrolled = container.appendChild(document.createElement('div'));
+    scrolled.scrollTop = 30;
+    expect((await pull(150, { on: scrolled })).defaultPrevented).toBe(false);
+    scrolled.remove();
 
     // A sheet over the list.
     const sheet = container.appendChild(document.createElement('div'));

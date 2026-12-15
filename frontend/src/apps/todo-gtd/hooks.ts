@@ -41,12 +41,25 @@ export function notifyTodosChanged(focusInboxId?: number) {
 // Told only when the person asks for the latest (refreshLists), never by an undo.
 const refreshListeners = new Set<() => void>();
 
-/** Pull to refresh: reload whatever list is showing, and the shared meta.
- *  simplification: resolves with the meta, not the page's own list, which loads beside it; the way up is for every page's reload to return its promise. */
-export function refreshLists(): Promise<void> {
+// The pages' own list loads still under way, so a refresh knows when they have answered.
+const loading = new Set<Promise<unknown>>();
+
+/** Every page's list load goes through here. Answers the same promise. */
+export function trackLoad<T>(load: Promise<T>): Promise<T> {
+  loading.add(load);
+  const done = () => loading.delete(load);
+  load.then(done, done);
+  return load;
+}
+
+/** Pull to refresh: reload whatever list is showing, and the shared meta. Resolves once
+ *  both have answered (a failed list shows its own Retry). A page starts its load on the
+ *  render after the broadcast, long before the meta is back, so the meta is waited for first. */
+export async function refreshLists(): Promise<void> {
   notifyTodosChanged();
   refreshListeners.forEach((l) => l());
-  return refreshMeta();
+  await refreshMeta();
+  await Promise.allSettled([...loading]);
 }
 
 /** For a list an undo must leave alone, but a pull to refresh reloads. `reload` must be stable. */
@@ -128,8 +141,7 @@ export function useTodos(fetcher: () => Promise<Todo[]>, refetchKey: unknown = n
 
   useEffect(() => {
     let cancelled = false;
-    fetcherRef
-      .current()
+    trackLoad(fetcherRef.current())
       .then((result) => {
         if (cancelled) return;
         setTodos(result);

@@ -4,7 +4,7 @@ import { apiErrorMessage } from '../../core/api/client';
 import { createProject, listProjects, listTodos } from './api';
 import { ProjectCard } from './components/ProjectCard';
 import { PROJECT_STATUSES } from './constants';
-import { useTodosChanged } from './hooks';
+import { trackLoad, useTodosChanged } from './hooks';
 import { useAppHref } from './hop';
 import { updateProjectStatus } from './projectActions';
 import { linkShown, useProjectLinks } from './projectLinks';
@@ -48,7 +48,7 @@ export function ProjectsPage() {
     // ("no next action"), not open_count — someday/waiting items keep
     // open_count > 0 on a project that is still stalled. Deferred next actions
     // count: a project whose next step is scheduled to come back is not stalled.
-    Promise.all([listProjects(s), listTodos({ status: 'next_action', limit: 500, include_deferred: true })])
+    trackLoad(Promise.all([listProjects(s), listTodos({ status: 'next_action', limit: 500, include_deferred: true })]))
       .then(([p, next]) => {
         if (seq !== loadSeq.current) return;
         setProjects(p);
