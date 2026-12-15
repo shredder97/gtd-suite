@@ -4,6 +4,7 @@ import { apiErrorMessage } from '../../core/api/client';
 import { createProject, listProjects, listTodos } from './api';
 import { ProjectCard } from './components/ProjectCard';
 import { PROJECT_STATUSES } from './constants';
+import { useTodosChanged } from './hooks';
 import { useAppHref } from './hop';
 import { updateProjectStatus } from './projectActions';
 import { linkShown, useProjectLinks } from './projectLinks';
@@ -64,6 +65,7 @@ export function ProjectsPage() {
     shown.current = status;
     load(status);
   }, [status]);
+  useTodosChanged(() => load(status));
 
   const add = async () => {
     if (!name.trim()) return;

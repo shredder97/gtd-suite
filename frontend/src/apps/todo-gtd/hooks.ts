@@ -20,7 +20,7 @@ const REOPENED_REPEAT_MANY = 'Reopened — their next occurrences already exist 
 // see undoQueue.ts), so a revert can land while the user is standing on a
 // DIFFERENT list than the one they completed from — and undo must make the todo
 // reappear in its original list, not merely on the server. Fired only by the
-// undo path, so no other mutation's refetch behavior changes.
+// undo path and by pull to refresh, so no other mutation's refetch behavior changes.
 const listListeners = new Set<() => void>();
 
 // where the Inbox's triage card should land next, set by an undo that put an
@@ -36,6 +36,27 @@ let pendingInboxFocus: number | null = null;
 export function notifyTodosChanged(focusInboxId?: number) {
   if (focusInboxId !== undefined) pendingInboxFocus = focusInboxId;
   listListeners.forEach((l) => l());
+}
+
+// Told only when the person asks for the latest (refreshLists), never by an undo.
+const refreshListeners = new Set<() => void>();
+
+/** Pull to refresh: reload whatever list is showing, and the shared meta.
+ *  simplification: resolves with the meta, not the page's own list, which loads beside it; the way up is for every page's reload to return its promise. */
+export function refreshLists(): Promise<void> {
+  notifyTodosChanged();
+  refreshListeners.forEach((l) => l());
+  return refreshMeta();
+}
+
+/** For a list an undo must leave alone, but a pull to refresh reloads. `reload` must be stable. */
+export function useListRefresh(reload: () => void) {
+  useEffect(() => {
+    refreshListeners.add(reload);
+    return () => {
+      refreshListeners.delete(reload);
+    };
+  }, [reload]);
 }
 
 /** Reload this page's list whenever `notifyTodosChanged()` fires. `useTodos`
