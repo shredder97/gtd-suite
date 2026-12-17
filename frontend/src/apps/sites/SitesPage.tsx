@@ -10,7 +10,16 @@ import { apiErrorMessage } from '../../core/api/client';
 import { CopyButton } from '../todo-gtd/components/CopyButton';
 import { ExtensionCard } from '../../plans/offers';
 import { useSession } from '../todo-gtd/session';
-import { checkShortName, createLink, createPage, deleteSite, downloadZip, listSites, updateSite } from './api';
+import {
+  checkShortName,
+  copySite,
+  createLink,
+  createPage,
+  deleteSite,
+  downloadZip,
+  listSites,
+  updateSite,
+} from './api';
 import { SitesData } from './SitesData';
 import { SitesShell } from './SitesShell';
 import type { Site, SiteCaps } from './types';
@@ -225,6 +234,7 @@ function Row({
   shortUsed,
   shortCap,
   maxBytes = SITE_MAX_BYTES,
+  onMade,
   onChanged,
   onError,
 }: {
@@ -232,6 +242,7 @@ function Row({
   shortUsed: number;
   shortCap?: number;
   maxBytes?: number;
+  onMade: (site: Site) => void;
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
@@ -243,13 +254,16 @@ function Row({
   const canLock = site.kind === 'page' && mayLockPage(session);
 
   /** True when the action went through. */
-  const run = async (action: () => Promise<unknown>, failed: string): Promise<boolean> => {
+  const run = async <T,>(
+    action: () => Promise<T>,
+    failed: string,
+    onSuccess: (result: T) => void = onChanged,
+  ): Promise<boolean> => {
     setBusy(true);
     onError('');
     let ok = false;
     try {
-      await action();
-      onChanged();
+      onSuccess(await action());
       ok = true;
     } catch (e) {
       onError(apiErrorMessage(e, failed));
@@ -456,6 +470,16 @@ function Row({
         {!editing && (
           <button type="button" disabled={busy} className={smallBtn} onClick={startEditing}>
             Note &amp; folder
+          </button>
+        )}
+        {site.kind === 'page' && !site.suspended_at && (
+          <button
+            type="button"
+            disabled={busy}
+            className={smallBtn}
+            onClick={() => void run(() => copySite(site.id), 'Could not duplicate it — try again.', onMade)}
+          >
+            Duplicate
           </button>
         )}
         <button type="button" disabled={busy} className={smallBtn} onClick={remove}>
@@ -903,6 +927,12 @@ export function SitesPage() {
     setMade(site);
     load();
   };
+  // A row's action starts ('') or fails: a "made" note from an earlier action is no longer
+  // what just happened, and its banner remounts for the next one.
+  const onRowError = (message: string) => {
+    setError(message);
+    setMade(null);
+  };
   // A row changed: the "made" note may now point at something taken down or deleted.
   const onChanged = () => {
     setMade(null);
@@ -953,8 +983,9 @@ export function SitesPage() {
               shortUsed={shortUsed}
               shortCap={caps?.short_names}
               maxBytes={caps?.page_bytes}
+              onMade={onMade}
               onChanged={onChanged}
-              onError={setError}
+              onError={onRowError}
             />
           ))}
         </ul>
@@ -999,7 +1030,11 @@ export function SitesPage() {
             role="status"
             className="flex flex-wrap items-center gap-2 rounded-xl border border-line-faint bg-cream p-3 text-sm text-charcoal"
           >
-            {made.kind === 'page' ? 'Published at' : 'Made a short link:'}
+            {made.kind === 'link'
+              ? 'Made a short link:'
+              : made.status === 'published'
+                ? 'Published at'
+                : 'Copied, taken down:'}
             <a href={made.address} target="_blank" rel="noopener noreferrer" className="text-brand-ink underline">
               {made.address}
             </a>
