@@ -29,6 +29,9 @@ export function updateSite(
   fields: {
     expires?: string;
     status?: Site['status'];
+    /** New content: the address and everything else about the page stay. */
+    content?: string;
+    format?: 'markdown' | 'html';
     title?: string;
     password?: string;
     data?: Site['data'];
