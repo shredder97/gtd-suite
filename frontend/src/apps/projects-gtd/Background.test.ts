@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardPage } from './BoardPage';
-import { backgroundClass, saveQueue } from './Background';
+import { backgroundClass, saveInOrder } from './Background';
 
 function deferred() {
   let resolve!: () => void;
@@ -16,48 +16,47 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-describe('saveQueue', () => {
-  it('runs rapid picks one at a time in tap order', async () => {
-    const save = saveQueue();
+describe('saveInOrder', () => {
+  it("runs a board's picks one at a time in tap order, and says which was the newest", async () => {
     const first = deferred();
     const started: string[] = [];
     let stored = '';
-    const red = save(async () => {
+    // Two calls for one board, as from the page before and after leaving and coming back.
+    const red = saveInOrder(10, async () => {
       started.push('red');
       await first.promise;
       stored = 'red';
     });
-    const blue = save(async () => {
+    const blue = saveInOrder(10, async () => {
       started.push('blue');
       stored = 'blue';
     });
     await Promise.resolve();
     expect(started).toEqual(['red']);
     first.resolve();
-    await Promise.all([red, blue]);
+    expect(await Promise.all([red, blue])).toEqual([false, true]);
     expect(started).toEqual(['red', 'blue']);
     expect(stored).toBe('blue');
   });
 
-  it('reports only the latest failure and continues saving', async () => {
-    const save = saveQueue();
+  it('reports only the newest failure and continues saving', async () => {
     const first = deferred();
-    const earlier = save(() => first.promise);
-    const latest = save(async () => {
+    const earlier = saveInOrder(11, () => first.promise);
+    const latest = saveInOrder(11, async () => {
       throw new Error('last failed');
     });
     first.reject(new Error('superseded'));
-    await expect(earlier).resolves.toBeUndefined();
+    await expect(earlier).resolves.toBe(false);
     await expect(latest).rejects.toThrow('last failed');
-    await expect(save(async () => undefined)).resolves.toBeUndefined();
+    await expect(saveInOrder(11, async () => undefined)).resolves.toBe(true);
   });
 
   it('lets another board save while the first is waiting', async () => {
     const first = deferred();
-    const pending = saveQueue()(() => first.promise);
-    await expect(saveQueue()(async () => undefined)).resolves.toBeUndefined();
+    const pending = saveInOrder(12, () => first.promise);
+    await expect(saveInOrder(13, async () => undefined)).resolves.toBe(true);
     first.resolve();
-    await pending;
+    await expect(pending).resolves.toBe(true);
   });
 });
 
@@ -82,7 +81,7 @@ vi.mock('./ProjectsShell', () => ({
 
 it('previews picks, rolls back after closing, and hides the picker on archived boards', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const host = document.createElement('div');
+  const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
   const router = createMemoryRouter([{ path: '/p/:id', Component: BoardPage }], { initialEntries: ['/p/1'] });
   const board = { id: 1, status: 'active', columns: [], background: 'ocean' };
@@ -107,6 +106,7 @@ it('previews picks, rolls back after closing, and hides the picker on archived b
     const choices = host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]');
     expect(choices).toHaveLength(15);
     expect(choices[0].ariaLabel).toBe('None');
+    expect(document.activeElement?.ariaLabel).toBe('ocean'); // focus is in the picker
     expect(
       Array.from(choices)
         .filter((b) => b.ariaChecked === 'true')
@@ -117,7 +117,12 @@ it('previews picks, rolls back after closing, and hides the picker on archived b
     expect(strip?.classList.contains('bc-c-red')).toBe(true);
     expect(api.updateBoard).toHaveBeenCalledWith(1, { background: 'red' });
     await click('None');
-    await click('Close');
+    await act(async () => {
+      host
+        .querySelector('[role="dialog"]')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => first.resolve());
     expect(api.updateBoard).toHaveBeenLastCalledWith(1, { background: '' });
     expect(strip?.className).not.toContain('bc-bg-');
@@ -134,6 +139,7 @@ it('previews picks, rolls back after closing, and hides the picker on archived b
     expect(host.querySelector('.snap-x.bc-bg-ocean')).toBeTruthy();
   } finally {
     await act(async () => root.unmount());
+    host.remove();
     router.dispose();
     vi.unstubAllGlobals();
   }

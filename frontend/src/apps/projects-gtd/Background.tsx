@@ -3,17 +3,28 @@ import { COLORS } from './ui';
 
 export const GRADIENTS = ['sunset', 'ocean', 'meadow', 'dusk'] as const;
 
-// Keep saves in tap order even across panel closes. Only the latest tap reports a failure.
-export function saveQueue() {
-  let saving = Promise.resolve();
-  return (write: () => Promise<void>) => {
-    const done = saving.then(write);
-    const settled = done.catch(() => undefined);
-    saving = settled;
-    return done.catch((e) => {
-      if (saving === settled) throw e;
-    });
+// One queue per board, kept outside the page so leaving and coming back keeps the tap order.
+// A queue is dropped once its newest save settles.
+const queues = new Map<number, { saving: Promise<void>; latest: number }>();
+let picks = 0;
+
+/** Runs a board's saves one at a time in tap order. Resolves true when this was the board's
+ * newest pick; only the newest pick's failure rejects. */
+export function saveInOrder(boardId: number, write: () => Promise<void>): Promise<boolean> {
+  const queue = queues.get(boardId) ?? { saving: Promise.resolve(), latest: 0 };
+  queues.set(boardId, queue);
+  const pick = (queue.latest = ++picks);
+  const done = queue.saving.then(write);
+  queue.saving = done.catch(() => undefined);
+  const newest = () => {
+    if (queue.latest !== pick) return false;
+    queues.delete(boardId);
+    return true;
   };
+  return done.then(newest, (e: unknown) => {
+    if (newest()) throw e;
+    return false;
+  });
 }
 
 export function backgroundClass(bg: string | undefined): string {
@@ -37,6 +48,9 @@ export function BackgroundPanel({
         aria-modal="true"
         aria-label="Background"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onClose();
+        }}
         className="w-full rounded-t-2xl bg-bc-canvas p-5 text-bc-ink shadow-xl sm:max-w-md sm:rounded-2xl"
       >
         <div className="flex items-center">
@@ -57,6 +71,7 @@ export function BackgroundPanel({
               type="button"
               role="radio"
               aria-checked={value === bg}
+              autoFocus={value === bg} // focus in the dialog, so the board's shortcuts stay off
               aria-label={bg || 'None'}
               title={bg || 'None'}
               onClick={() => onPick(bg)}

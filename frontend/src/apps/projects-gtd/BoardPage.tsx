@@ -36,7 +36,7 @@ import {
 } from './api';
 import type { CardTemplate } from './api';
 import { AutomationPanel } from './Automation';
-import { BackgroundPanel, backgroundClass, saveQueue } from './Background';
+import { BackgroundPanel, backgroundClass, saveInOrder } from './Background';
 import { CaptureLinkPanel } from './CaptureLink';
 import { CardTableView } from './CardTableView';
 import { dropIndex, moveLocal } from './boardOps';
@@ -684,7 +684,6 @@ function BoardContent({ boardId }: { boardId: number }) {
   const [labels, setLabels] = useState(false);
   const [pickingBg, setPickingBg] = useState(false);
   const [bgPick, setBgPick] = useState<string | null>(null);
-  const [saveBackground] = useState(saveQueue);
   const [addingHole, setAddingHole] = useState(false);
   const [capturing, setCapturing] = useState(false); // the project's capture link
   const [shareLink, setShareLink] = useState<string | null | undefined>(undefined);
@@ -888,12 +887,19 @@ function BoardContent({ boardId }: { boardId: number }) {
   const pick = (bg: string) => {
     setBgPick(bg);
     setError('');
-    saveBackground(async () => {
-      setBoard(await updateBoard(board.id, { background: bg }));
-    }).catch((e) => {
-      setBgPick(null);
-      setError(apiErrorMessage(e, 'Could not change the background.'));
-    });
+    // Each saved pick goes into the board as shown (only the background: a late answer must not
+    // repaint newer card changes); the preview ends once the newest pick has saved.
+    saveInOrder(board.id, async () => {
+      await updateBoard(board.id, { background: bg });
+      setBoard((b) => b && { ...b, background: bg });
+    })
+      .then((newest) => {
+        if (newest) setBgPick(null);
+      })
+      .catch((e) => {
+        setBgPick(null);
+        setError(apiErrorMessage(e, 'Could not change the background.'));
+      });
   };
 
   const openCard = opened ?? board.columns.flatMap((c) => c.cards).find((c) => c.id === openId) ?? null;
