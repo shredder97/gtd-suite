@@ -609,7 +609,7 @@ export function leftOut({ skipped: s }: TrelloImport): string {
     [s.archived_lists, 'archived lists'],
     [s.archived_cards, 'archived cards'],
     [s.labels, 'labels past 30'],
-    [s.assignments, 'assignments (no name, or past the people limit)'],
+    [s.assignments, 'assignments (no name, an archived person, or past the people limit)'],
     [s.authors, 'comment authors (shown as you)'],
   ];
   return parts

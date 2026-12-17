@@ -15,7 +15,7 @@ import {
   startFromTemplate,
   updateBoard,
 } from './api';
-import { ProjectsShell } from './ProjectsShell';
+import { ProjectsShell, usePeople } from './ProjectsShell';
 import { ownProjectMade, useSamplesOnHome } from './SampleData';
 import type { TrelloImport, ActivityEvent, BoardSummary, Home, HomeProject } from './types';
 import { Avatar, AvatarStack, day, itemPath, when } from './ui';
@@ -230,6 +230,7 @@ export function byFolder<P extends { folder?: string; pinned?: number | boolean 
 export function HomePage() {
   const fileInput = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+  const { reload: reloadPeople } = usePeople();
   const [report, setReport] = useState<TrelloImport | null>(null);
   const [home, setHome] = useState<Home | null>(null);
   const todoGtd = useAppHref('todo');
@@ -312,6 +313,7 @@ export function HomePage() {
                     ownProjectMade();
                     setReport(result);
                     load();
+                    reloadPeople();
                   })
                   .catch((err) => setError(apiErrorMessage(err, 'Could not import this board.')))
                   .finally(() => setImporting(false));

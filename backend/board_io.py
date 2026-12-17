@@ -175,16 +175,18 @@ def import_trello(list_id: int, data, *, source="ui", client=None) -> dict:
                 labels[_key(label.get("id"))] = label_id
         me = people.me_in(conn, list_id)
 
-        def person(value):
+        def person(value, assignee=False):
+            """The person by name, made if new; an archived match authors comments but
+            takes no assignment (card edits accept active people only)."""
             person_name = _cut(value).strip()
             if not person_name:
                 return None
             known = conn.execute(
-                "SELECT id FROM people WHERE list_id = ? AND kind = 'person' AND lower(name) = lower(?)",
+                "SELECT id, status FROM people WHERE list_id = ? AND kind = 'person' AND lower(name) = lower(?)",
                 (list_id, person_name),
             ).fetchone()
             if known:
-                return known[0]
+                return None if assignee and known["status"] != "active" else known["id"]
             if (
                 conn.execute("SELECT COUNT(*) FROM people WHERE list_id = ?", (list_id,)).fetchone()[0]
                 >= people.MAX_PEOPLE - people._KEPT
@@ -208,7 +210,7 @@ def import_trello(list_id: int, data, *, source="ui", client=None) -> dict:
                 if len(assignees) >= recordings.MAX_ASSIGNEES:
                     skipped["assignments"] += 1
                     continue
-                pid = person(members.get(_key(member)))
+                pid = person(members.get(_key(member)), assignee=True)
                 if pid is None:
                     skipped["assignments"] += 1
                 elif pid not in assignees:
@@ -287,8 +289,19 @@ def _pick(row, fields):
 
 
 def export_board(list_id: int, ref) -> dict:
-    """All card table rows, including archived content, with id-based definitions."""
-    conn = db.get_db()
+    """All card table rows, including archived content, with id-based definitions, read
+    from one snapshot so a card moved meanwhile appears exactly once."""
+    conn = db._connect()
+    try:
+        conn.execute("BEGIN")
+        result = _export_in(conn, list_id, ref)
+        conn.execute("COMMIT")
+    finally:
+        conn.close()
+    return result
+
+
+def _export_in(conn, list_id: int, ref) -> dict:
     board = boards._board(conn, list_id, ref)
     result: dict = dict(
         format="projects-gtd-board",

@@ -338,3 +338,31 @@ def test_text_limits_comment_order_and_assignee_limit(L, monkeypatch):
     assert [c["body"] for c in export["columns"][2]["cards"][0]["comments"]] == ["Older", "Hello"]
     second = board_io.import_trello(L, data)
     assert len(second["project"]["name"]) == 500 and second["project"]["name"].endswith(" (2)")
+
+
+def test_export_reads_one_snapshot(L, monkeypatch):
+    board_id = board_io.import_trello(L, trello())["project"]["id"]
+    pick, moved = board_io._pick, []
+
+    def move_once(row, fields):
+        if "title" in fields and not moved:  # the first card read: Triage is already done
+            moved.append(1)
+            with db.transaction() as conn:
+                triage = conn.execute(
+                    "SELECT id FROM board_columns WHERE board_id = ? AND kind = 'triage'", (board_id,)
+                ).fetchone()[0]
+                conn.execute("UPDATE cards SET column_id = ? WHERE title = 'Finished'", (triage,))
+        return pick(row, fields)
+
+    monkeypatch.setattr(board_io, "_pick", move_once)
+    columns = board_io.export_board(L, board_id)["columns"]
+    assert moved and [c["title"] for col in columns for c in col["cards"]].count("Finished") == 1
+
+
+def test_archived_namesake_takes_no_assignment(L):
+    alex = people.add(L, "Alex")
+    people.update(L, alex["id"], dict(status="archived"))
+    result = board_io.import_trello(L, trello())
+    assert result["imported"]["people"] == 0 and result["skipped"]["assignments"] == 1
+    card = board_io.export_board(L, result["project"]["id"])["columns"][2]["cards"][0]
+    assert card["assignee_ids"] == [] and card["comments"][0]["by"] == alex["id"]
