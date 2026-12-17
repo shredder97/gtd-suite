@@ -59,21 +59,27 @@ def test_rotation_marks_only_main_link_calls_and_a_new_call_recovers_at_once(L, 
     old = lists.hash_token(lists.get_list(L)["agent_token"])
     lists.seen_ai(L, "Claude", old)
     lists.seen_ai(L, "Jobs", old)
-    lists.seen_ai(L, "Jobs", None)  # same name, now using a key within the hour
+    lists.seen_ai(L, "Jobs", None)  # a key under the same name within the hour: no write
+    assert via(L)["Jobs"] == "link"
+    freeze("2026-11-02T11:00:01")
+    lists.seen_ai(L, "Jobs", None)  # past the hour the key's call is recorded
+    lists.seen_ai(L, "Claude", old)
     assert all(t["old_link"] is False for t in lists.ai_tools(L))
 
     lists.rotate_agent(L)
     assert via(other) == {"Claude": "link"}
     assert {t["name"]: t["old_link"] for t in lists.ai_tools(L)} == {"Claude": True, "Jobs": False}
-    freeze("2026-11-02T10:05:00")
+    freeze("2026-11-02T11:05:00")
+    # Calls resolved on the old link that finish after the rotation: a known tool stays as it
+    # was, and a new one is still recorded (Enhanced security's first-sighting mail), as old.
     lists.seen_ai(L, "Claude", old)
     lists.seen_ai(L, "Late", old)
-    assert via(L) == {"Claude": "old", "Jobs": "key"}
-    assert seen(L)[0] == ("Claude", "2026-11-02T10:00:00.000Z")
-    record_link_call(L, "Claude")
-    assert seen(L)[0] == ("Claude", "2026-11-02T10:05:00.000Z")
-    assert lists.ai_tools(L)[0]["old_link"] is False
-    assert via(L) == {"Claude": "link", "Jobs": "key"}
+    assert via(L) == {"Claude": "old", "Jobs": "key", "Late": "old"}
+    assert dict(seen(L))["Claude"] == "2026-11-02T11:00:01.000Z"
+    record_link_call(L, "Claude")  # the new link, within the hour of the last stamp
+    assert dict(seen(L))["Claude"] == "2026-11-02T11:05:00.000Z"
+    assert lists.ai_tools(L)[0] == {"name": "Claude", "old_link": False, "last_used": "2026-11-02", "days_ago": 0}
+    assert via(L) == {"Claude": "link", "Jobs": "key", "Late": "old"}
 
 
 def test_self_host_reset_marks_main_link_calls(L):
@@ -83,7 +89,8 @@ def test_self_host_reset_marks_main_link_calls(L):
     assert via(L) == {"Claude": "old", "Jobs": "key"}
 
 
-def test_migration_matches_key_and_staff_names_once_within_the_account(L):
+def test_migration_matches_key_and_staff_names_once_within_the_account(L, freeze):
+    freeze("2026-11-02T10:00:00")
     other = lists.create_list("UTC")["list_id"]
     key = keys.create(L, "Jobs", "all", "write")
     keys.revoke(L, key["id"])
@@ -96,6 +103,7 @@ def test_migration_matches_key_and_staff_names_once_within_the_account(L):
     db.init_db()
     assert via(L) == {"Jobs": "key", "Staff": "key", "Claude": "link"}
     assert via(other) == {"Jobs": "link"}
+    freeze("2026-11-02T11:00:01")
     record_link_call(L, "Jobs")
     db.init_db()
     assert via(L)["Jobs"] == "link"

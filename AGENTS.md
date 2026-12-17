@@ -404,6 +404,9 @@ the call budget charged; every other request goes to FastMCP untouched.
   `?cmd=` command answered below 400. Never a request with an `Origin` header (a web page is
   not an AI tool), tool discovery or the bare guide. It runs after the work, off the event
   loop, never inside another transaction. It is not sync state (the rule above still holds).
+  A row's `via` says the credential of its last call: `link`, `key` (a program key or staff
+  link), or `old`, which making a new agent link sets on every `link` row so Connect your AI
+  can say that tool still holds the old link; an `old` row is restamped on its next call.
   The name is the tool's own untrusted claim: cleaned by `common.clean_source_client`, shown
   as text, never logged, and it grants nothing. A stamp that fails is logged and swallowed,
   because the call it records has already been answered for. The table is account bookkeeping,

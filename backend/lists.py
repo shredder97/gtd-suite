@@ -415,8 +415,8 @@ def seen_ai(list_id: int, name: str | None, link_hash: str | None) -> None:
     `link_hash` is the hash of the main agent token the call came through, None for a program
     key or staff link (`via` 'link' or 'key'). Making a new agent link turns the account's
     'link' rows 'old' (rotate_agent), so Connect your AI can say a tool still holds the old
-    link; a change of `via` skips the hourly wait, and a call whose link was replaced while it
-    ran records nothing.
+    link; such a row skips the hourly wait, and a call whose link was replaced while it ran
+    leaves a known tool's record as it is (a new tool is written 'old').
 
     # simplification: hour-granular like touch, so the page says a day, never a time
     """
@@ -433,21 +433,32 @@ def seen_ai(list_id: int, name: str | None, link_hash: str | None) -> None:
         )
         now = common.utcnow()
         stale_before = common.to_iso(now - datetime.timedelta(seconds=_TOUCH_INTERVAL_SECONDS))
-        if row and row["via"] == via and row["last_seen_at"] and row["last_seen_at"] >= stale_before:
+        # A row on the old link is restamped at once, so its tool turns green on its first call
+        # with the new link; any other row waits the hour, whatever credential calls.
+        if row and row["via"] != "old" and row["last_seen_at"] and row["last_seen_at"] >= stale_before:
             return
         at = common.to_iso(now)
         with db.transaction() as conn:
-            # The link may have been replaced while the call was running.
-            if (
+            replaced = (
                 link_hash is not None
-                and not conn.execute(
+                and conn.execute(
                     "SELECT 1 FROM lists WHERE id = ? AND agent_token_hash = ?", (list_id, link_hash)
                 ).fetchone()
-            ):
-                return
-            known = conn.execute(
-                "UPDATE ai_tools SET last_seen_at = ?, via = ? WHERE list_id = ? AND name = ?", (at, via, list_id, name)
-            ).rowcount
+                is None
+            )
+            if replaced:
+                # The link was replaced while the call ran: a known tool keeps its record, and a
+                # new one is written as on the old link (its first-sighting mail still goes).
+                via = "old"
+                known = (
+                    conn.execute("SELECT 1 FROM ai_tools WHERE list_id = ? AND name = ?", (list_id, name)).fetchone()
+                    is not None
+                )
+            else:
+                known = conn.execute(
+                    "UPDATE ai_tools SET last_seen_at = ?, via = ? WHERE list_id = ? AND name = ?",
+                    (at, via, list_id, name),
+                ).rowcount
             held = conn.execute("SELECT COUNT(*) FROM ai_tools WHERE list_id = ?", (list_id,)).fetchone()[0]
             if not known and held < MAX_AI_TOOLS:
                 conn.execute(
