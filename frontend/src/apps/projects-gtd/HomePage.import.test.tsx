@@ -20,6 +20,7 @@ const importTrello = vi.hoisted(() =>
 );
 vi.mock('./api', () => ({
   importTrello,
+  count: (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`,
   leftOut: () => '',
   createBoard: vi.fn(),
   getHome: vi.fn(() => Promise.resolve({ projects: [], activity: [], assignments: [] })),

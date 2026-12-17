@@ -6,6 +6,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { apiErrorMessage } from '../../core/api/client';
 import { useAppHref } from '../todo-gtd/hop';
 import {
+  count,
   importTrello,
   leftOut,
   createBoard,
@@ -322,8 +323,10 @@ export function HomePage() {
           </div>
           {report && (
             <p role="status" className="mt-3 text-bc-subtle">
-              Imported {report.imported.cards} cards, {report.imported.subtasks} subtasks and {report.imported.comments}{' '}
-              comments. {leftOut(report) && `Left out: ${leftOut(report)}. `}
+              Imported {count(report.imported.cards, 'card', 'cards')},{' '}
+              {count(report.imported.subtasks, 'subtask', 'subtasks')} and{' '}
+              {count(report.imported.comments, 'comment', 'comments')}.{' '}
+              {leftOut(report) && `Left out: ${leftOut(report)}. `}
               <Link className="text-bc-blue underline" to={`/p/${report.project.id}`}>
                 Open {report.project.name}
               </Link>

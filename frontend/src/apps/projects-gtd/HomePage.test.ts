@@ -32,5 +32,6 @@ describe('leftOut', () => {
   it('names only what was left out', () => {
     expect(leftOut(report({}))).toBe('');
     expect(leftOut(report({ archived_cards: 3, labels: 2 }))).toBe('3 archived cards, 2 labels past 30');
+    expect(leftOut(report({ archived_lists: 1 }))).toBe('1 archived list');
   });
 });

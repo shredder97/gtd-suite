@@ -603,17 +603,24 @@ export async function exportBoard(id: number, format: 'json' | 'csv', name: stri
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** "1 card", "2 cards". */
+export const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 /** What a Trello import left out, in words, or '' when nothing was. */
 export function leftOut({ skipped: s }: TrelloImport): string {
-  const parts: [number, string][] = [
-    [s.archived_lists, 'archived lists'],
-    [s.archived_cards, 'archived cards'],
-    [s.labels, 'labels past 30'],
-    [s.assignments, 'assignments (no name, an archived person, or past the people limit)'],
-    [s.authors, 'comment authors (shown as you)'],
+  const parts: [number, string, string][] = [
+    [s.archived_lists, 'archived list', 'archived lists'],
+    [s.archived_cards, 'archived card', 'archived cards'],
+    [s.labels, 'label past 30', 'labels past 30'],
+    [
+      s.assignments,
+      'assignment (no name, an archived person, or past the people limit)',
+      'assignments (no name, an archived person, or past the people limit)',
+    ],
+    [s.authors, 'comment author (shown as you)', 'comment authors (shown as you)'],
   ];
   return parts
     .filter(([n]) => n > 0)
-    .map(([n, what]) => `${n} ${what}`)
+    .map(([n, one, many]) => count(n, one, many))
     .join(', ');
 }
