@@ -37,6 +37,7 @@ import {
 import type { CardTemplate } from './api';
 import { AutomationPanel } from './Automation';
 import { BackgroundPanel, backgroundClass, saveQueue } from './Background';
+import { CaptureLinkPanel } from './CaptureLink';
 import { CardTableView } from './CardTableView';
 import { dropIndex, moveLocal } from './boardOps';
 import { CardSheet } from './CardSheet';
@@ -685,6 +686,7 @@ function BoardContent({ boardId }: { boardId: number }) {
   const [bgPick, setBgPick] = useState<string | null>(null);
   const [saveBackground] = useState(saveQueue);
   const [addingHole, setAddingHole] = useState(false);
+  const [capturing, setCapturing] = useState(false); // the project's capture link
   const [shareLink, setShareLink] = useState<string | null | undefined>(undefined);
   const share = (action?: 'rotate' | 'off') =>
     void boardLink(boardId, action).then(
@@ -1021,6 +1023,7 @@ function BoardContent({ boardId }: { boardId: number }) {
                 { label: 'Labels…', onClick: () => setLabels(true) },
                 { label: 'Background…', hidden: board.status !== 'active', onClick: () => setPickingBg(true) },
                 { label: 'Automation…', hidden: board.status !== 'active', onClick: () => setAutomating(true) },
+                { label: 'Capture link…', hidden: board.status !== 'active', onClick: () => setCapturing(true) },
                 {
                   label: 'Add a wormhole…',
                   hidden: board.status !== 'active' || (board.wormholes?.length ?? 0) >= 4,
@@ -1220,6 +1223,8 @@ function BoardContent({ boardId }: { boardId: number }) {
         {pickingBg && board.status === 'active' && (
           <BackgroundPanel value={background ?? ''} onPick={pick} onClose={() => setPickingBg(false)} />
         )}
+
+        {capturing && <CaptureLinkPanel key={board.id} boardId={board.id} onClose={() => setCapturing(false)} />}
 
         {labels && (
           <LabelsEditor

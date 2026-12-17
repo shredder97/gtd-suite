@@ -65,8 +65,9 @@ backend/
                  caps (site_caps_for), one update path, lookup and render for pages.py, view
                  counts (count_view in memory, flush_views each minute; shown on a raised level); page data
                  (visitor/owner records, indexed fields, quota counters, read cursors and browser Clear);
-                 templates others fill in (finish, fill_template: one transaction, one output per date)
-  sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH and SITE_SYNC commands
+                 templates others fill in (finish, fill_template: one transaction, one output per date);
+                 optional owner expiry (owner_expires_at, expire_due each minute)
+  sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH, COPY_SITE and SITE_SYNC commands
                  meeting_guide (meeting_kit/: guide.md plus kit/, vendored from the skills repo at SOURCE by
                  scripts/sync-meeting-kit.sh), meeting_setup and meeting_enable_own_address
   meetings.py    morning meetings assembled from the kit (meeting_setup): create, refresh, add or revoke a
@@ -278,7 +279,8 @@ the call budget charged; every other request goes to FastMCP untouched.
   A site's zip downloads through a one-use, one-minute ticket from `POST /api/app/sites/{id}/zip-link`
   (`GET /api/zip/<ticket>`, in logscrub's token paths; a miss is a wrong link, never 401).
   Agents only unpublish pages and never delete records.
-  Simple Sites also deletes a whole unconfirmed site after it has been expired for 30 days.
+  Simple Sites also deletes a whole unconfirmed site after it has been expired for 30 days,
+  never one whose owner set an expiry (`owner_expires_at`).
   The daily deletion rechecks expiry and the unconfirmed
   email inside the same transaction; blobs are left for GC.
   Common Brain's Forget is the other: `POST /api/app/brain/…/forget`
@@ -339,7 +341,7 @@ the call budget charged; every other request goes to FastMCP untouched.
   and restores missing-blob sites unpublished; a page that still exists keeps its live code
   and host, so an address it gave up (`sites.new_address_in`) does not come back. One deleted
   since the snapshot returns at the snapshot's address. Agents never delete files or blobs.
-  A signed file URL handed out before a takedown, unpublish or password change can keep
+  A signed file URL handed out before a takedown, unpublish, expiry or password change can keep
   working until it expires, at most 12 hours. `sites._servable_sql` covers every public
   lookup and visitor data route; suspension and expiry cannot be bypassed through an old
   path. Only `admin.py site-down/site-up` changes `suspended_at`; republishing never does.

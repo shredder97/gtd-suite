@@ -421,6 +421,7 @@ class SiteCreate(BaseModel):
     name: str | None = Field(default=None, max_length=10)
     note: str | None = Field(default=None, max_length=500)
     folder: str | None = Field(default=None, max_length=60)
+    expires: str | None = Field(default=None, max_length=40)
 
 
 class SiteLinkCreate(BaseModel):
@@ -430,6 +431,7 @@ class SiteLinkCreate(BaseModel):
     title: str | None = Field(default=None, max_length=MAX_SHORT_CHARS)
     note: str | None = Field(default=None, max_length=500)
     folder: str | None = Field(default=None, max_length=60)
+    expires: str | None = Field(default=None, max_length=40)
 
 
 class SiteUpdate(BaseModel):
@@ -442,6 +444,7 @@ class SiteUpdate(BaseModel):
     short_name: str | None = Field(default=None, max_length=30)  # '*' makes one, '' frees it
     note: str | None = Field(default=None, max_length=500)
     folder: str | None = Field(default=None, max_length=60)
+    expires: str | None = Field(default=None, max_length=40)
 
 
 # ── Notes GTD (notes.py) ──────────────────────────────────────────────────────
