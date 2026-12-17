@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { extensionAlias } from './vite.config';
+import { extensionAlias } from './vite.config.ts';
 
 /**
  * Frontend unit-test runner.

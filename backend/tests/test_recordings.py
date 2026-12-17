@@ -84,7 +84,8 @@ def test_people_can_be_added_named_and_resolved(L, B):
 # ── Messages ──────────────────────────────────────────────────────────────────
 
 
-def test_messages_list_pinned_first_then_by_sort(L, B):
+def test_messages_list_pinned_first_then_by_sort(L, B, freeze):
+    freeze("2026-01-05T09:00:00")  # all three in one millisecond: newest falls back to id
     a = make(L, B, "message", "Alpha", body="first")
     b = make(L, B, "message", "Bravo")
     c = make(L, B, "message", "Charlie", category="✨ FYI")
@@ -92,6 +93,7 @@ def test_messages_list_pinned_first_then_by_sort(L, B):
     recordings.update(L, a["id"], {"pinned": True})
     recordings.update(L, c["id"], {"pinned": True})
     assert [m["title"] for m in recordings.list_items(L, B, "message")] == ["Alpha", "Charlie", "Bravo"]
+    freeze("2026-01-05T09:01:00")  # the comment is later than every message
     recordings.comment(L, "late word", rec_id=b["id"])
     recordings.update(L, a["id"], {"pinned": False})
     recordings.update(L, c["id"], {"pinned": False})
