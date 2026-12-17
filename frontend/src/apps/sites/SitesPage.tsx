@@ -473,7 +473,7 @@ function Row({
           onClose={() => setShortening(false)}
         />
       )}
-      {replacing && (
+      {replacing && canReplace && (
         <ReplaceContent
           site={site}
           maxBytes={maxBytes}
