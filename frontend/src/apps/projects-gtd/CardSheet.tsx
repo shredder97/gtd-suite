@@ -152,6 +152,7 @@ function Checklist({
   toCard,
   rename,
   archive,
+  version,
 }: {
   title: string;
   steps: Item[];
@@ -160,12 +161,16 @@ function Checklist({
   add: (titles: string[]) => Promise<boolean>;
   complete: (step: Item) => Promise<unknown>;
   toCard: (step: Item) => Promise<void>;
-  rename?: (title: string) => Promise<boolean>;
+  // Resolves true when the rename form should close.
+  rename?: (title: string, readAt: number | undefined) => Promise<boolean>;
   archive?: () => Promise<boolean>;
+  version?: number;
 }) {
   const [step, setStep] = useState('');
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(title);
+  // The version the rename form was opened at: a refresh meanwhile must not freshen it.
+  const [readAt, setReadAt] = useState(version);
   const done = steps.filter((s) => s.completed).length;
   const total = steps.length;
   const shown = hide ? steps.filter((s) => !s.completed) : steps;
@@ -179,7 +184,7 @@ function Checklist({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (name.trim()) void rename?.(name.trim()).then((ok) => ok && setEditing(false));
+              if (name.trim()) void rename?.(name.trim(), readAt).then((ok) => ok && setEditing(false));
             }}
           >
             <input
@@ -200,6 +205,7 @@ function Checklist({
                 type="button"
                 onClick={() => {
                   setName(title);
+                  setReadAt(version);
                   setEditing(true);
                 }}
                 aria-label={`Rename ${title}`}
@@ -325,10 +331,14 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
   };
   const complete = (s: Item) => completeItem(s.id, !s.completed).then(refreshSteps, fail);
   // Names the version it was read at, like the card's own fields: a stale form never
-  // overwrites an agent's rename (409), it shows the latest instead.
-  const changeChecklist = async (list: Item, fields: { title?: string; status?: 'archived' }) => {
+  // overwrites an agent's rename (409). It closes and shows the latest instead.
+  const changeChecklist = async (
+    list: Item,
+    fields: { title?: string; status?: 'archived' },
+    version: number | undefined = list.version,
+  ) => {
     try {
-      await updateItem(list.id, { ...fields, version: list.version });
+      await updateItem(list.id, { ...fields, version });
       setError('');
       load();
       // The board's tile counts subtasks: an archived checklist's leave it.
@@ -338,7 +348,9 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
       if (e instanceof ApiError && e.status === 409) {
         load();
         setError(CHECKLIST_CHANGED);
-      } else fail(e);
+        return true;
+      }
+      fail(e);
       return false;
     }
   };
@@ -421,7 +433,8 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
           add={(titles) => addSteps(titles, list.id)}
           complete={complete}
           toCard={toCard}
-          rename={(title) => changeChecklist(list, { title })}
+          version={list.version}
+          rename={(title, readAt) => changeChecklist(list, { title }, readAt)}
           archive={() => changeChecklist(list, { status: 'archived' })}
         />
       ))}

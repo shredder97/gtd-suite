@@ -361,6 +361,26 @@ describe('CardSheet named checklists', () => {
     expect(api.updateItem).toHaveBeenCalledWith(20, { title: 'Ready', version: 3 });
     expect(api.cardThread).toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('This checklist changed somewhere else');
+    // The stale draft closes, so the latest name shows and a retry starts from it.
+    expect(host.querySelector('[aria-label="Checklist name"]')).toBeNull();
+  });
+
+  it('a rename keeps the version it was opened at through a refresh', async () => {
+    await openThread();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Rename Preparation"]')!.click());
+    // An agent renames it meanwhile; ticking a subtask refreshes the thread at version 4.
+    api.cardThread.mockResolvedValue({
+      comments: [],
+      boosts: [],
+      checklists: [{ id: 20, title: 'Prep (AI)', version: 4 }],
+      subtasks: [{ id: 22, title: 'Prime', parent_id: 20, completed: false }],
+    });
+    api.completeItem.mockResolvedValueOnce({});
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Subtask Prime"]')!.click());
+    const name = host.querySelector<HTMLInputElement>('[aria-label="Checklist name"]')!;
+    await type(name, 'Ready');
+    await submit(name);
+    expect(api.updateItem).toHaveBeenCalledWith(20, { title: 'Ready', version: 3 });
   });
 
   it('offers no new checklist or subtask on an archived card', async () => {
