@@ -47,6 +47,7 @@ export function updateBoard(
     ends_on?: string | null;
     template?: boolean;
     folder?: string;
+    background?: string;
   },
 ): Promise<Board> {
   return send('PUT', `/boards/${id}`, fields);

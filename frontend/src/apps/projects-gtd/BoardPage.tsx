@@ -28,6 +28,7 @@ import {
   moveCard,
   pressRule,
   sortColumn,
+  updateBoard,
   updateCard,
   updateColumn,
   updateItem,
@@ -35,6 +36,7 @@ import {
 } from './api';
 import type { CardTemplate } from './api';
 import { AutomationPanel } from './Automation';
+import { BackgroundPanel, backgroundClass, saved, saveInOrder } from './Background';
 import { CaptureLinkPanel } from './CaptureLink';
 import { CardTableView } from './CardTableView';
 import { dropIndex, moveLocal } from './boardOps';
@@ -665,6 +667,11 @@ function ColumnView(p: ColumnProps) {
 
 export function BoardPage() {
   const boardId = Number(useParams().id);
+  // Keep pending saves and their responses scoped to the board that started them.
+  return <BoardContent key={boardId} boardId={boardId} />;
+}
+
+function BoardContent({ boardId }: { boardId: number }) {
   const [params, setParams] = useSearchParams();
   const { me, reload: reloadPeople, people } = usePeople();
   const [project, setProject] = useState<Project | null>(null);
@@ -675,6 +682,8 @@ export function BoardPage() {
   const [opened, setOpened] = useState<Card | null>(null);
   const [archived, setArchived] = useState<Card[] | null>(null);
   const [labels, setLabels] = useState(false);
+  const [pickingBg, setPickingBg] = useState(false);
+  const [bgPick, setBgPick] = useState<string | null>(null);
   const [addingHole, setAddingHole] = useState(false);
   const [capturing, setCapturing] = useState(false); // the project's capture link
   const [shareLink, setShareLink] = useState<string | null | undefined>(undefined);
@@ -702,17 +711,20 @@ export function BoardPage() {
   const today = todayStr();
 
   const reload = useCallback((): Promise<Board | null> => {
-    return getBoard(boardId).then(
-      (next) => {
-        setBoard(next);
-        return next;
-      },
-      (e) => {
-        if (e instanceof ApiError && e.status === 404) setMissing(true);
-        else setError(apiErrorMessage(e, 'Could not load the board.'));
-        return null;
-      },
-    );
+    // After this board's pending background saves, so coming back mid-save loads the newest pick.
+    return saved(boardId)
+      .then(() => getBoard(boardId))
+      .then(
+        (next) => {
+          setBoard(next);
+          return next;
+        },
+        (e) => {
+          if (e instanceof ApiError && e.status === 404) setMissing(true);
+          else setError(apiErrorMessage(e, 'Could not load the board.'));
+          return null;
+        },
+      );
   }, [boardId]);
   useEffect(() => {
     void reload();
@@ -874,6 +886,25 @@ export function BoardPage() {
       </ProjectsShell>
     );
 
+  const background = bgPick ?? board.background;
+  const pick = (bg: string) => {
+    setBgPick(bg);
+    setError('');
+    // Each saved pick goes into the board as shown (only the background: a late answer must not
+    // repaint newer card changes); the preview ends once the newest pick has saved.
+    saveInOrder(board.id, async () => {
+      await updateBoard(board.id, { background: bg });
+      setBoard((b) => b && { ...b, background: bg });
+    })
+      .then((newest) => {
+        if (newest) setBgPick(null);
+      })
+      .catch((e) => {
+        setBgPick(null);
+        setError(apiErrorMessage(e, 'Could not change the background.'));
+      });
+  };
+
   const openCard = opened ?? board.columns.flatMap((c) => c.cards).find((c) => c.id === openId) ?? null;
   const triage = board.columns.find((c) => c.kind === 'triage');
   const later = board.columns.find((c) => c.kind === 'not_now');
@@ -999,6 +1030,7 @@ export function BoardPage() {
               label="Board options"
               items={[
                 { label: 'Labels…', onClick: () => setLabels(true) },
+                { label: 'Background…', hidden: board.status !== 'active', onClick: () => setPickingBg(true) },
                 { label: 'Automation…', hidden: board.status !== 'active', onClick: () => setAutomating(true) },
                 { label: 'Capture link…', hidden: board.status !== 'active', onClick: () => setCapturing(true) },
                 {
@@ -1076,7 +1108,7 @@ export function BoardPage() {
         )}
 
         <div
-          className={`-mx-2 mt-4 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto px-2 pb-4 sm:mx-0 sm:snap-none sm:px-0 ${view === 'table' ? 'hidden' : ''}`}
+          className={`-mx-2 mt-4 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto sm:mx-0 sm:snap-none ${background ? `${backgroundClass(background)} min-h-[calc(100dvh-11rem)] p-3 sm:rounded-xl` : 'px-2 pb-4 sm:px-0'} ${view === 'table' ? 'hidden' : ''}`}
         >
           {triage && <ColumnView {...columnEvents} {...columnProps(triage, '')} />}
           {work.map((column) => (
@@ -1195,6 +1227,10 @@ export function BoardPage() {
               void reload();
             }}
           />
+        )}
+
+        {pickingBg && board.status === 'active' && (
+          <BackgroundPanel value={background ?? ''} onPick={pick} onClose={() => setPickingBg(false)} />
         )}
 
         {capturing && <CaptureLinkPanel key={board.id} boardId={board.id} onClose={() => setCapturing(false)} />}

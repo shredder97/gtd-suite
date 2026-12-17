@@ -258,7 +258,8 @@ CREATE TABLE IF NOT EXISTS boards (
     ends_on     TEXT,
     template    INTEGER NOT NULL DEFAULT 0,  -- a project template (step 11): new projects copy it
     folder      TEXT NOT NULL DEFAULT '',    -- step 13: the Home folder it sits in (Basecamp 5's), or none
-    sample      INTEGER NOT NULL DEFAULT 0   -- step 14: one of the sample projects (samples.py)
+    sample      INTEGER NOT NULL DEFAULT 0,  -- step 14: one of the sample projects (samples.py)
+    background  TEXT NOT NULL DEFAULT ''     -- step 49: the card table's background (boards.BACKGROUNDS), or none
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_boards_list_name ON boards(list_id, lower(name));
 
@@ -886,6 +887,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         and an AI with the same name share one row on that account.
     47. `sites.owner_expires_at`: optional owner expiry, indexed for published sites only.
     48. Sites views by day: `site_views` is a new table (in _SCHEMA); nothing here.
+    49. `boards.background` (in _BOARD_COLUMNS): a plain added column; no board has a background yet.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module
 
@@ -1331,6 +1333,7 @@ _BOARD_COLUMNS = {
     "template": "INTEGER NOT NULL DEFAULT 0",
     "folder": "TEXT NOT NULL DEFAULT ''",
     "sample": "INTEGER NOT NULL DEFAULT 0",
+    "background": "TEXT NOT NULL DEFAULT ''",
 }
 
 

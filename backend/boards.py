@@ -43,7 +43,12 @@ KIND_ORDER = "CASE kind WHEN 'triage' THEN 0 WHEN 'not_now' THEN 1 WHEN 'column'
 # Words that name a fixed column whatever it has been renamed to.
 KIND_WORDS = {"triage": "triage", "not now": "not_now", "not_now": "not_now", "done": "done"}
 STATUSES = ("active", "archived")
-BOARD_FIELDS = frozenset({"name", "notes", "status", "pinned", "starts_on", "ends_on", "template", "folder"})
+BOARD_FIELDS = frozenset(
+    {"name", "notes", "status", "pinned", "starts_on", "ends_on", "template", "folder", "background"}
+)
+# A palette colour or a gradient of two (frontend index.css .bc-bg-*).
+GRADIENTS = ("sunset", "ocean", "meadow", "dusk")
+BACKGROUNDS = (*recordings.COLORS[1:], *GRADIENTS)
 COLUMN_FIELDS = frozenset({"name", "status", "position", "color", "has_on_hold", "card_limit", "description"})
 CARD_FIELDS = frozenset(
     {
@@ -567,7 +572,7 @@ def create_board(
 
 def update_board(list_id: int, ref, fields: dict) -> dict:
     """Rename, re-note, archive or restore a board; pin it to the top of Home,
-    or give it dates (the Lineup)."""
+    give it dates (the Lineup) or a background."""
     _check_fields(fields, BOARD_FIELDS)
     with db.transaction() as conn:
         board = _board(conn, list_id, ref)
@@ -589,6 +594,10 @@ def update_board(list_id: int, ref, fields: dict) -> dict:
             sets["template"] = 1 if fields["template"] else 0
         if "folder" in fields:  # Basecamp 5's Home folders: a name, or "" for none
             sets["folder"] = common.validate_short(fields["folder"], "folder")
+        if "background" in fields:
+            if fields["background"] not in ("", *BACKGROUNDS):
+                raise ValidationError(f"background must be one of {', '.join(BACKGROUNDS)}, or empty")
+            sets["background"] = fields["background"]
         for date in ("starts_on", "ends_on"):
             if date in fields:
                 sets[date] = common.validate_due(fields[date], date)
