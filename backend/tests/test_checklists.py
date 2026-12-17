@@ -169,6 +169,20 @@ def test_template_cap_ignores_an_archived_checklists_steps(L, card, monkeypatch)
     assert len(recordings.card_thread(L, cards[0]["id"])["subtasks"]) == 1
 
 
+def test_template_cap_ignores_an_archived_cards_checklists(L, card, monkeypatch):
+    shelved = boards.create_card(L, card["board_id"], "Shelved")
+    group = checklist(L, shelved)
+    for _ in range(3):
+        step(L, group)
+    boards.update_card(L, shelved["id"], {"status": "archived"})
+    boards.update_board(L, card["board_id"], {"template": True})
+    count = db.get_db().execute("SELECT COUNT(*) FROM recordings WHERE list_id = ?", (L,)).fetchone()[0]
+    monkeypatch.setattr(common, "recording_cap_for", lambda *args: count + 1)
+    project = templates.make_project(L, card["board_id"], "Near the cap")
+    cards = [c for column in boards.get_board(L, project["id"])["columns"] for c in column["cards"]]
+    assert [c["title"] for c in cards] == ["Paint"]
+
+
 def test_an_archived_checklists_page_still_lists_its_subtasks(L, card):
     group = checklist(L, card)
     hidden = step(L, group)

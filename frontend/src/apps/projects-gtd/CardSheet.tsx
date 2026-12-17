@@ -258,34 +258,40 @@ function Checklist({
           </li>
         ))}
       </ul>
-      <form
-        className="mb-4 mt-1.5 flex gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (step.trim()) void addSteps([step.trim()]);
-        }}
-      >
-        <input
-          value={step}
-          onChange={(e) => setStep(e.target.value)}
-          placeholder="Add a subtask… (paste a list to add several)"
-          aria-label={rename ? `New subtask in ${title}` : 'New subtask'}
-          maxLength={500}
-          className="bc-input py-1 text-sm"
-          onPaste={(e) => {
-            const lines = pastedTodos(e.clipboardData.getData('text'));
-            if (lines.length < 2 || !confirm(`Add ${lines.length} subtasks, one for each line?`)) return;
+      {/* The server refuses new subtasks on an archived card: restore it first. */}
+      {!archived && (
+        <form
+          className="mb-4 mt-1.5 flex gap-2"
+          onSubmit={(e) => {
             e.preventDefault();
-            void addSteps(lines);
+            if (step.trim()) void addSteps([step.trim()]);
           }}
-        />
-        <button type="submit" className="bc-btn bc-btn-sm" disabled={!step.trim()}>
-          Add
-        </button>
-      </form>
+        >
+          <input
+            value={step}
+            onChange={(e) => setStep(e.target.value)}
+            placeholder="Add a subtask… (paste a list to add several)"
+            aria-label={rename ? `New subtask in ${title}` : 'New subtask'}
+            maxLength={500}
+            className="bc-input py-1 text-sm"
+            onPaste={(e) => {
+              const lines = pastedTodos(e.clipboardData.getData('text'));
+              if (lines.length < 2 || !confirm(`Add ${lines.length} subtasks, one for each line?`)) return;
+              e.preventDefault();
+              void addSteps(lines);
+            }}
+          />
+          <button type="submit" className="bc-btn bc-btn-sm" disabled={!step.trim()}>
+            Add
+          </button>
+        </form>
+      )}
     </section>
   );
 }
+
+const CHECKLIST_CHANGED =
+  'This checklist changed somewhere else (your AI, or another device). Showing the latest; make your change again.';
 
 const HIDE_KEY = 'bc-hide-checked';
 const hiddenChecked = () => {
@@ -318,16 +324,21 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
     onCardsChanged();
   };
   const complete = (s: Item) => completeItem(s.id, !s.completed).then(refreshSteps, fail);
-  const changeChecklist = async (id: number, fields: { title?: string; status?: 'archived' }) => {
+  // Names the version it was read at, like the card's own fields: a stale form never
+  // overwrites an agent's rename (409), it shows the latest instead.
+  const changeChecklist = async (list: Item, fields: { title?: string; status?: 'archived' }) => {
     try {
-      await updateItem(id, fields);
+      await updateItem(list.id, { ...fields, version: list.version });
       setError('');
       load();
       // The board's tile counts subtasks: an archived checklist's leave it.
       if (fields.status) onCardsChanged();
       return true;
     } catch (e) {
-      fail(e);
+      if (e instanceof ApiError && e.status === 409) {
+        load();
+        setError(CHECKLIST_CHANGED);
+      } else fail(e);
       return false;
     }
   };
@@ -410,11 +421,11 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
           add={(titles) => addSteps(titles, list.id)}
           complete={complete}
           toCard={toCard}
-          rename={(title) => changeChecklist(list.id, { title })}
-          archive={() => changeChecklist(list.id, { status: 'archived' })}
+          rename={(title) => changeChecklist(list, { title })}
+          archive={() => changeChecklist(list, { status: 'archived' })}
         />
       ))}
-      {addingChecklist ? (
+      {card.status === 'archived' ? null : addingChecklist ? (
         <form
           className="mb-4 flex gap-2"
           onSubmit={(e) => {

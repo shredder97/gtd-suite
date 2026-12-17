@@ -222,7 +222,7 @@ describe('CardSheet named checklists', () => {
     api.cardThread.mockResolvedValue({
       comments: [],
       boosts: [],
-      checklists: [{ id: 20, title: 'Preparation' }],
+      checklists: [{ id: 20, title: 'Preparation', version: 3 }],
       subtasks: [
         { id: 21, title: 'Sand', parent_id: 20, completed: true },
         { id: 22, title: 'Prime', parent_id: 20, completed: false },
@@ -314,13 +314,13 @@ describe('CardSheet named checklists', () => {
     const name = host.querySelector<HTMLInputElement>('[aria-label="Checklist name"]')!;
     await type(name, 'Ready');
     await submit(name);
-    expect(api.updateItem).toHaveBeenCalledWith(20, { title: 'Ready' });
+    expect(api.updateItem).toHaveBeenCalledWith(20, { title: 'Ready', version: 3 });
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await act(async () => button('Archive').click());
-    expect(api.updateItem).not.toHaveBeenCalledWith(20, { status: 'archived' });
+    expect(api.updateItem).not.toHaveBeenCalledWith(20, { status: 'archived', version: 3 });
     confirm.mockReturnValue(true);
     await act(async () => button('Archive').click());
-    expect(api.updateItem).toHaveBeenCalledWith(20, { status: 'archived' });
+    expect(api.updateItem).toHaveBeenCalledWith(20, { status: 'archived', version: 3 });
     confirm.mockRestore();
   });
 
@@ -345,8 +345,36 @@ describe('CardSheet named checklists', () => {
     reload.mockClear();
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     await act(async () => button('Archive').click());
-    expect(api.updateItem).toHaveBeenCalledWith(20, { status: 'archived' });
+    expect(api.updateItem).toHaveBeenCalledWith(20, { status: 'archived', version: 3 });
     expect(reload).toHaveBeenCalled();
     confirm.mockRestore();
+  });
+
+  it('refuses a stale rename, shows the latest and says so', async () => {
+    await openThread();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Rename Preparation"]')!.click());
+    api.cardThread.mockClear();
+    api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'This changed since it was opened.'));
+    const name = host.querySelector<HTMLInputElement>('[aria-label="Checklist name"]')!;
+    await type(name, 'Ready');
+    await submit(name);
+    expect(api.updateItem).toHaveBeenCalledWith(20, { title: 'Ready', version: 3 });
+    expect(api.cardThread).toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('This checklist changed somewhere else');
+  });
+
+  it('offers no new checklist or subtask on an archived card', async () => {
+    await openThread();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <CardSheet card={{ ...CARD, status: 'archived' }} board={BOARD} onClose={onClose} reload={async () => null} />,
+      );
+    });
+    expect(host.querySelector('section[aria-label="Preparation"]')).not.toBeNull();
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Add checklist')).toBe(false);
+    expect(host.querySelector('[aria-label="New subtask"]')).toBeNull();
+    expect(host.querySelector('[aria-label="New subtask in Preparation"]')).toBeNull();
   });
 });
