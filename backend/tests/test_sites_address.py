@@ -8,15 +8,13 @@ import pytest
 
 from backend import backup, db, lists, sites
 from backend.tests.conftest import confirm_list
-from backend.tests.test_mcp import anyio_backend, app, http  # noqa: F401 (fixtures)
-from backend.tests.test_sites import acct, served  # noqa: F401 (fixtures)
 from scripts import restore_list
 
 pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture()
-def lid(acct, monkeypatch):  # noqa: F811
+def lid(acct, monkeypatch):
     monkeypatch.setenv("SITES_CONTENT_DOMAIN", "content.example")
     confirm_list(acct["id"])
     with db.transaction() as conn:
@@ -44,7 +42,7 @@ def restore(snapshot, lid):
     restore_list.restore(snapshot, lid, db.db_path())
 
 
-async def answers(http, r):  # noqa: F811
+async def answers(http, r):
     """What each form of the address in `r` (a row as it was) answers: the path, its data read and owner
     write, the bare code, the own host (plain, and to a browser holding a cached copy) and data there."""
     short, own = {"Host": urlsplit(sites._path_address(r)).netloc}, {"Host": f"{r['host']}.content.example"}
@@ -65,7 +63,7 @@ GONE = [404] * 7
 UP = [302, 200, 200, 404, 200, 304, 404]  # no bare code (the name is part of the path), no data on the own host
 
 
-async def test_a_moved_page_answers_only_at_its_new_address(http, lid):  # noqa: F811
+async def test_a_moved_page_answers_only_at_its_new_address(http, lid):
     page = make(lid)
     sites.owner_key(lid, page, "rotate")
     old = row(page)
@@ -96,7 +94,7 @@ async def test_a_moved_page_keeps_its_name_in_its_new_host(lid):
     assert row(page)["host"].startswith("setup-") and row(page)["host"] != old["host"]
 
 
-async def test_a_restore_from_before_the_move_does_not_bring_the_old_address_back(http, lid, capsys):  # noqa: F811
+async def test_a_restore_from_before_the_move_does_not_bring_the_old_address_back(http, lid, capsys):
     page = make(lid)
     sites.owner_key(lid, page, "rotate")
     old, snapshot = row(page), backup.snapshot()
@@ -108,7 +106,7 @@ async def test_a_restore_from_before_the_move_does_not_bring_the_old_address_bac
     assert (await answers(http, {**new, "owner_key": None}))[:3] == [302, 200, 403]  # the records are back; no key is
 
 
-async def test_a_page_that_never_moved_gets_the_same_address_back(http, lid, capsys):  # noqa: F811
+async def test_a_page_that_never_moved_gets_the_same_address_back(http, lid, capsys):
     page = make(lid)
     before, snapshot = row(page), backup.snapshot()
     sites.update(lid, page, content="<p>changed</p>", title="Changed")
@@ -119,7 +117,7 @@ async def test_a_page_that_never_moved_gets_the_same_address_back(http, lid, cap
     ]
 
 
-async def test_a_page_deleted_since_the_snapshot_still_comes_back(http, lid, capsys):  # noqa: F811
+async def test_a_page_deleted_since_the_snapshot_still_comes_back(http, lid, capsys):
     kept, gone = make(lid), make(lid, "other")
     before, snapshot = row(gone), backup.snapshot()
     sites.delete_site(lid, gone)

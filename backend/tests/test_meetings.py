@@ -13,8 +13,7 @@ from fastmcp.exceptions import ToolError
 from backend import backup, board_links, boards, db, keys, meetings, sites
 from backend.common import NotFoundError, ValidationError
 from backend.tests.conftest import confirm_list, only, turn_on
-from backend.tests.test_mcp import anyio_backend, app, call, connect, http  # noqa: F401 (fixtures)
-from backend.tests.test_sites import acct, served  # noqa: F401 (fixtures)
+from backend.tests.test_mcp import call
 from scripts import admin, restore_list
 
 EVIL = '</script><script>alert("x")</script>'
@@ -33,7 +32,7 @@ ANA, ODD = "Ana", "__FINISH_URL__"
 
 
 @pytest.fixture()
-def lid(acct, monkeypatch):  # noqa: F811
+def lid(acct, monkeypatch):
     monkeypatch.setenv("SITES_CONTENT_DOMAIN", "content.example")
     monkeypatch.setattr(sites, "FILL_SECONDS", 0)
     confirm_list(acct["id"])
@@ -588,7 +587,7 @@ def test_the_row_goes_with_the_account(lid):
 
 
 @pytest.mark.anyio
-async def test_over_mcp_and_commands_with_no_key_or_token_in_any_answer(connect, http, lid, acct):  # noqa: F811
+async def test_over_mcp_and_commands_with_no_key_or_token_in_any_answer(connect, http, lid, acct):
     answers = []
     async with connect(f"http://testserver{acct['path']}") as c:
         kw = {"client_ref": "daily"}
@@ -622,7 +621,7 @@ async def test_over_mcp_and_commands_with_no_key_or_token_in_any_answer(connect,
 
 
 @pytest.mark.anyio
-async def test_only_the_main_link(connect, http, lid, acct):  # noqa: F811
+async def test_only_the_main_link(connect, http, lid, acct):
     create(lid)
     before = everything()
     key = keys.create(lid, "Helper", app="all", access="write")["key"]
@@ -643,7 +642,7 @@ async def test_only_the_main_link(connect, http, lid, acct):  # noqa: F811
 
 
 @pytest.mark.anyio
-async def test_finish_and_fill_can_refuse_to_replace_a_deck(connect, http, lid, acct):  # noqa: F811
+async def test_finish_and_fill_can_refuse_to_replace_a_deck(connect, http, lid, acct):
     s = (create(lid), state(lid))[1]
     page = urlsplit(sites.get_site(lid, s["builders"][ANA])["finish_url"])
     headers = {"Host": page.netloc, "Origin": "https://builder.content.example"}
@@ -1096,7 +1095,7 @@ def test_each_slot_is_in_the_kit_exactly_once():
 
 
 @pytest.mark.anyio
-async def test_a_chat_client_goes_from_own_address_to_a_published_deck(connect, acct, monkeypatch):  # noqa: F811
+async def test_a_chat_client_goes_from_own_address_to_a_published_deck(connect, acct, monkeypatch):
     monkeypatch.setenv("SITES_CONTENT_DOMAIN", "content.example")
     confirm_list(acct["id"])
     turn_on(acct["id"], "projects")
@@ -1114,7 +1113,7 @@ async def test_a_chat_client_goes_from_own_address_to_a_published_deck(connect, 
 
 
 @pytest.mark.anyio
-async def test_a_chat_revoke_of_a_meeting_made_the_old_way(connect, lid, acct):  # noqa: F811
+async def test_a_chat_revoke_of_a_meeting_made_the_old_way(connect, lid, acct):
     """The guide's way for a meeting meeting_setup doesn't know, with a chat client's tools, on pages made as
     setup.py and the old guide made them: one title for all, no note, told apart by the address alone."""
     made = {}

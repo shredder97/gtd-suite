@@ -14,16 +14,14 @@ from urllib.parse import urlsplit
 import pytest
 
 from backend.tests.conftest import confirm_list
-from backend.tests.test_files import store  # noqa: F401 (fixture)
-from backend.tests.test_mcp import anyio_backend, app, call, connect, http  # noqa: F401 (fixtures)
-from backend.tests.test_sites import acct, served  # noqa: F401 (fixtures)
+from backend.tests.test_mcp import call
 
 pytestmark = pytest.mark.anyio
 
 KIT = Path(__file__).resolve().parents[1] / "meeting_kit"
 
 
-async def test_the_guide_carries_no_page_code(connect, acct):  # noqa: F811
+async def test_the_guide_carries_no_page_code(connect, acct):
     """A chat client reads all of it: the server assembles the pages (test_meetings.py)."""
     async with connect(f"http://testserver{acct['path']}") as c:
         tool = {t.name: t for t in await c.list_tools()}["meeting_guide"]
@@ -36,7 +34,7 @@ async def test_the_guide_carries_no_page_code(connect, acct):  # noqa: F811
     assert "meeting_setup" in answer["guide"] and "site_fill" in answer["guide"]
 
 
-async def test_the_command_serves_the_same_answer(http, acct):  # noqa: F811
+async def test_the_command_serves_the_same_answer(http, acct):
     res = await http.get(f"{acct['path']}?cmd=MEETING_GUIDE")
     assert res.status_code == 200 and res.headers["cache-control"] == "no-store"
     body = res.json()
@@ -92,7 +90,7 @@ def make_pptx(path: Path) -> None:
 
 async def test_a_chat_only_import_puts_a_pptx_picture_on_a_picture_slide(
     connect, http, acct, store, monkeypatch, tmp_path
-):  # noqa: F811
+):
     """Step 2 with a code tool and no skills checkout: the tools come from the guide's own
     pinned addresses, the picture goes up with site_sync, and its absolute URL is served."""
     monkeypatch.setenv("SITES_CONTENT_DOMAIN", "content.example")
