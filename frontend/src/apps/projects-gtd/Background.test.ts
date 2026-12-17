@@ -54,13 +54,15 @@ describe('saveInOrder', () => {
   it('lets a board load wait for its pending saves', async () => {
     const first = deferred();
     const order: string[] = [];
-    void saveInOrder(14, () => first.promise.then(() => void order.push('saved')));
+    const pending = saveInOrder(14, () => first.promise.then(() => void order.push('saved')));
     const load = saved(14).then(() => void order.push('loaded'));
     await Promise.resolve();
     expect(order).toEqual([]);
+    const failed = expect(pending).rejects.toThrow('failed'); // the newest pick's failure, handled
     first.reject(new Error('failed'));
     await load;
     expect(order).toEqual(['loaded']); // a failed save still lets the load go on
+    await failed;
     await saved(15); // a board with nothing pending loads at once
   });
 
