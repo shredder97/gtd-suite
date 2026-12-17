@@ -1320,22 +1320,29 @@ def views_by_day(list_id: int, site_id, days: int = 30) -> dict:
     if days not in VIEW_RANGES:
         raise ValidationError(f"days is one of {', '.join(map(str, VIEW_RANGES))}.")
     conn = db.get_db()
-    _row(conn, list_id, site_id)
-    ranges = list(VIEW_RANGES if _shows_views(conn, list_id) else VIEW_RANGES[:-1])
+    row = _row(conn, list_id, site_id)
+    shown = _shows_views(conn, list_id)
+    ranges = list(VIEW_RANGES if shown else VIEW_RANGES[:-1])
     if days not in ranges:
         raise ValidationError(plans.views_year_refusal())
     tz = conn.execute("SELECT tz FROM lists WHERE id = ?", (list_id,)).fetchone()["tz"]
     today = common.business_today(tz)
     start = today - timedelta(days=days - 1)
-    counts = dict(
-        conn.execute(
-            "SELECT day, views FROM site_views WHERE site_id = ? AND day BETWEEN ? AND ?",
-            (site_id, start.isoformat(), today.isoformat()),
-        )
-    )
+    # simplification: days before daily counting began (this upgrade) read as zero; the
+    # all-time total shows the difference. Stamp when it began to mark earlier days unknown.
+    # The total and the days come from one statement, so a flush between can't split them.
+    rows = conn.execute(
+        "SELECT (SELECT views FROM sites WHERE id = ?) AS total, day, views FROM site_views "
+        "WHERE site_id = ? AND day BETWEEN ? AND ?",
+        (site_id, site_id, start.isoformat(), today.isoformat()),
+    ).fetchall()
+    counts = {r["day"]: r["views"] for r in rows}
     dates = ((start + timedelta(days=i)).isoformat() for i in range(days))
     by_day = [{"day": d, "views": counts.get(d, 0)} for d in dates]
-    return {"days": days, "ranges": ranges, "in_range": sum(counts.values()), "by_day": by_day}
+    result = {"days": days, "ranges": ranges, "in_range": sum(counts.values()), "by_day": by_day}
+    if shown:
+        result["total"] = rows[0]["total"] if rows else row["views"]
+    return result
 
 
 def prune_view_days() -> int:

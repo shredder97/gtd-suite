@@ -80,5 +80,6 @@ export interface SiteViews {
   days: number;
   ranges: number[];
   in_range: number;
+  total?: number;
   by_day: { day: string; views: number }[];
 }

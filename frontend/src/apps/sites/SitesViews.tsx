@@ -60,7 +60,7 @@ export function SitesViews({ site }: { site: Site }) {
           </div>
           <p>
             {plural(views.in_range)} in the last {views.days === 365 ? 'year' : `${views.days} days`}
-            {typeof site.views === 'number' && ` · ${plural(site.views)} all time`}
+            {typeof views.total === 'number' && ` · ${plural(views.total)} all time`}
           </p>
           {/* Omit gaps for a year so the bars fit on a phone. */}
           <div

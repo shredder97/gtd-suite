@@ -79,7 +79,10 @@ def test_a_self_hosted_server_shows_views_without_a_level(acct, monkeypatch):
     monkeypatch.setenv("OPEN_SIGNUP", "false")
     made = page(acct["id"])
     assert made["views"] == 0
-    assert sites.views_by_day(acct["id"], made["id"], 365)["ranges"] == [7, 30, 90, 365]
+    sites.count_view(made["id"])
+    sites.flush_views()
+    year = sites.views_by_day(acct["id"], made["id"], 365)
+    assert year["ranges"] == [7, 30, 90, 365] and (year["in_range"], year["total"]) == (1, 1)
 
 
 def _days(site_id):
@@ -124,7 +127,7 @@ def test_recent_ranges_for_everyone_and_year_with_confirmed_email(acct, monkeypa
     confirm_list(lid)
     year = sites.views_by_day(lid, made["id"], 365)
     assert year["ranges"] == [7, 30, 90, 365]
-    assert len(year["by_day"]) == 365 and "total" not in year
+    assert len(year["by_day"]) == 365 and year["total"] == 0
     assert sites.get_site(lid, made["id"])["views"] == 0
 
 
@@ -146,7 +149,8 @@ def test_deleting_a_page_deletes_its_days_and_a_late_count_is_dropped(acct):
         sites.views_by_day(lid, made["id"])
 
 
-def test_prune_only_days_older_than_400_days(acct, freeze):
+def test_prune_only_days_older_than_400_days(acct, freeze, monkeypatch):
+    monkeypatch.setenv("OPEN_SIGNUP", "false")  # self-hosted, so the total shows
     site_id = page(acct["id"])["id"]
     now = freeze("2026-11-12T00:00:00")
     for age in (401, 400, 0):
@@ -156,7 +160,8 @@ def test_prune_only_days_older_than_400_days(acct, freeze):
     assert sites.prune_view_days() == 1
     assert _days(site_id) == [((now.date() - timedelta(days=400)).isoformat(), 1), ("2026-11-12", 1)]
     assert _views(site_id) == 3
-    assert sites.views_by_day(acct["id"], site_id)["in_range"] == 1
+    month = sites.views_by_day(acct["id"], site_id)
+    assert (month["in_range"], month["total"]) == (1, 3)  # the total outlives pruned days
 
 
 def test_the_browser_reads_views_by_day(new_list):

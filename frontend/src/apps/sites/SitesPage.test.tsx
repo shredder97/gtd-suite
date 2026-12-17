@@ -136,13 +136,13 @@ describe('Sites', () => {
     const link: Site = { ...PAGE, id: 4, kind: 'link', target: 'https://example.com', views: 3 };
     await show({}, [link], { pages: 5, links: 5 });
     const ranges = [7, 30, 90, 365];
-    api.readSiteViews.mockResolvedValue({ days: 30, ranges, in_range: 1, by_day: [] });
+    api.readSiteViews.mockResolvedValue({ days: 30, ranges, in_range: 1, total: 3, by_day: [] });
     await act(async () => button('Views by day').click());
     expect(host.textContent).toContain('1 view in the last 30 days · 3 views all time');
-    api.readSiteViews.mockResolvedValue({ days: 365, ranges, in_range: 3, by_day: [] });
+    api.readSiteViews.mockResolvedValue({ days: 365, ranges, in_range: 4, total: 4, by_day: [] });
     await act(async () => button('A year').click());
     expect(api.readSiteViews).toHaveBeenLastCalledWith(link.id, 365);
-    expect(host.textContent).toContain('3 views in the last year · 3 views all time');
+    expect(host.textContent).toContain('4 views in the last year · 4 views all time');
   });
 
   it('shows when an unconfirmed site comes down and links to email confirmation', async () => {
