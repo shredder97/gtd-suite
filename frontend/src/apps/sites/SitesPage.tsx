@@ -21,6 +21,7 @@ import {
   updateSite,
 } from './api';
 import { SitesData } from './SitesData';
+import { SitesViews } from './SitesViews';
 import { SitesShell } from './SitesShell';
 import type { Site, SiteCaps } from './types';
 
@@ -540,6 +541,7 @@ function Row({
           onClose={() => setReplacing(false)}
         />
       )}
+      <SitesViews site={site} />
       {site.kind === 'page' && <SitesData site={site} onChanged={onChanged} />}
       {editing && (
         <form

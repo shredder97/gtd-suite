@@ -63,7 +63,8 @@ backend/
                  todo_complete, comment_add, activity_list; PROJECT … PEOPLE commands, its guide part
   sites.py       Simple Sites: pages (HTML/Markdown) and short links at <SITES_BASE_URL>/<name->code;
                  caps (site_caps_for), one update path, lookup and render for pages.py, view
-                 counts (count_view in memory, flush_views each minute; shown on a raised level); page data
+                 counts (count_view in memory, flush_views each minute, all-time totals on a raised level),
+                 views by day (site_views, views_by_day, pruned past 400 days), page data
                  (visitor/owner records, indexed fields, quota counters, read cursors and browser Clear);
                  templates others fill in (finish, fill_template: one transaction, one output per date);
                  optional owner expiry (owner_expires_at, expire_due each minute)
