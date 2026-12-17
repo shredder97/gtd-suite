@@ -146,6 +146,45 @@ describe('Sites', () => {
     expect(host.textContent).toContain('4 views in the last year · 4 views all time');
   });
 
+  it('sets and clears an owner expiry independently of the trial', async () => {
+    await show({}, [{ ...PAGE, expires_at: '2999-01-01T00:00:00Z' }]);
+    const select = () => host.querySelector<HTMLSelectElement>('select[aria-label="Expiry"]')!;
+    const change = (value: string) =>
+      act(async () => {
+        select().value = value;
+        select().dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    expect(Array.from(select().options, (option) => option.value)).toEqual(['', '1h', '1d', '7d', '30d']);
+    api.listSites.mockResolvedValue({
+      sites: [{ ...PAGE, owner_expires_at: '2999-01-01T00:00:00Z' }],
+      caps: { pages: 5, links: 0 },
+    });
+    await change('7d');
+    expect(api.updateSite).toHaveBeenLastCalledWith(3, { expires: '7d' });
+    expect(host.textContent).toContain(' · Expires ');
+    expect(select().querySelector('option[value="never"]')).not.toBeNull();
+    await change('never');
+    expect(api.updateSite).toHaveBeenLastCalledWith(3, { expires: '' });
+  });
+
+  it('switches an open link to Expired and offers to put it back up', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-11-11T12:00:00Z'));
+      await show({}, [{ ...PAGE, kind: 'link', owner_expires_at: '2026-11-11T12:00:30Z' }]);
+      expect(button('Take down')).toBeDefined();
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(host.textContent).toContain('Expired ');
+      expect(host.querySelector('select[aria-label="Expiry"]')).toBeNull();
+      await act(async () => button('Put back up').click());
+      expect(api.updateSite).toHaveBeenCalledWith(3, { status: 'published' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(['published', 'unpublished'] as const)('duplicates a %s page and shows its new address', async (status) => {
     await show({}, [{ ...PAGE, status }]);
     const copy = { ...PAGE, id: 4, code: 'P2xR8sLm4Q', address: 'https://sites.example/menu-P2xR8sLm4Q', status };

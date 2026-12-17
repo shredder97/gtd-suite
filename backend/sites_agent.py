@@ -41,6 +41,12 @@ _LIMITS = (
     f"{agent_cmd.MAX_BODY_BYTES // (1024 * 1024)} MB as a command, escaping included."
 )
 
+_EXPIRES = (
+    "Take the page or link down automatically and keep it. Use a duration like '30m', '12h' or '7d', "
+    "or a future ISO 8601 date or date-time (UTC unless it has an offset). "
+    "Omit to keep the setting. '' clears the owner expiry. The unconfirmed account limit still applies."
+)
+
 _DATA_MODE = (
     "'off', 'collect' (visitors send; the page reads owner records only), 'shared' "
     "(the page reads all records, including visitor records sent while collect was on), or 'owner' "
@@ -89,6 +95,8 @@ mcp_server.INSTRUCTIONS["sites"] = (
     "has short_address when it has a shorter one; for one easy to type (a Super Short URL such as "
     "ss.page/k7mx), site_edit with short_name '*' or a name the user picks. site_unpublish takes "
     "a page or link down and site_republish brings it back; only the user can delete one. "
+    "For temporary pages or links, pass expires (like '7d') to site_publish, link_create or site_edit. "
+    "The site is kept and site_republish brings it back. "
     "Pages are unlisted, not secret: anyone with the address can open them, so never put "
     "passwords or keys in one. A page can also save JSON to its returned data_url (turn on "
     "data with site_publish or site_edit), which site_data reads: use it instead of standing up "
@@ -258,6 +266,7 @@ def site_publish(
     ) = None,
     folder: _arg(str | None, "The folder to file it in (any name, up to 60 characters)") = None,
     data: _arg(str | None, _DATA_MODE + " The page's script then saves and reads like this:\n" + _DATA_SNIPPET) = None,
+    expires: _arg(str | None, _EXPIRES) = None,
 ) -> dict:
     """Making a presentation? Call site_deck_guide first.
     Publish a page at a short address, or (with id) replace a page's content in
@@ -274,6 +283,7 @@ def site_publish(
                 name,
                 id,
                 note=note,
+                expires=expires,
                 folder=folder,
                 data=data,
                 source="agent",
@@ -308,6 +318,7 @@ def link_create(
     title: _arg(str | None, "A label for the user's list of links") = None,
     note: _arg(str | None, "A private note for the user, up to 500 characters") = None,
     folder: _arg(str | None, "The folder to file it in") = None,
+    expires: _arg(str | None, _EXPIRES) = None,
 ) -> dict:
     """Make a short address that redirects to url. Needs a confirmed email on the
     user's account."""
@@ -319,6 +330,7 @@ def link_create(
             title,
             short_name=short_name,
             note=note,
+            expires=expires,
             folder=folder,
             source="agent",
             source_client=_client_name(),
@@ -334,12 +346,13 @@ def site_edit(
     folder: _arg(str | None, "The folder to move it to ('' for none)") = None,
     data: _arg(str | None, _DATA_MODE) = None,
     short_name: _arg(str | None, _SHORT_NAME) = None,
+    expires: _arg(str | None, _EXPIRES) = None,
 ) -> dict:
-    """Change a title, private note, folder, page data mode or Super Short URL; its
+    """Change a title, private note, folder, page data mode, expiry or Super Short URL; its
     content and address stay. Only what is given changes."""
     return {
         "site": sites.update(
-            _list_id.get(), id, title=title, note=note, folder=folder, data=data, short_name=short_name
+            _list_id.get(), id, title=title, note=note, expires=expires, folder=folder, data=data, short_name=short_name
         )
     }
 
@@ -353,7 +366,7 @@ def site_unpublish(id: _arg(int, _ID)) -> dict:
 
 @_tool("Put a page or link back up", read_only=False, app="sites")
 def site_republish(id: _arg(int, _ID)) -> dict:
-    """Bring a taken-down page or link back, at the same address."""
+    """Bring a taken-down page or link back, at the same address. An expiry that has passed is cleared."""
     return {"site": sites.update(_list_id.get(), id, status="published")}
 
 
@@ -457,9 +470,9 @@ def site_fill(
 
 # ── Agent Commands ────────────────────────────────────────────────────────────
 
-_PAGE_FIELDS = ("content", "format", "title", "name", "note", "folder", "data")
-_LINK_FIELDS = ("url", "name", "short_name", "title", "note", "folder")
-_EDIT_FIELDS = ("title", "note", "folder", "data", "short_name")
+_PAGE_FIELDS = ("content", "format", "title", "name", "note", "folder", "data", "expires")
+_LINK_FIELDS = ("url", "name", "short_name", "title", "note", "folder", "expires")
+_EDIT_FIELDS = ("title", "note", "folder", "data", "short_name", "expires")
 _SITE_ID = {"id": Arg("integer", "the page's or link's id", required=True)}
 _PAGE = {
     "id": 3,
@@ -470,6 +483,7 @@ _PAGE = {
     "format": "markdown",
     "bytes": 512,
     "status": "published",
+    "owner_expires_at": None,
     "address": "https://simplesites.app/menu-k7Qm2xPa9R",
     "source": "agent",
     "source_client": "n8n",
@@ -507,6 +521,7 @@ def _publish(ctx, args, body):
                 body.get("name"),
                 args.get("id"),
                 note=body.get("note"),
+                expires=body.get("expires"),
                 folder=body.get("folder"),
                 data=body.get("data"),
                 source="agent",
@@ -556,6 +571,7 @@ def _shorten(ctx, args, body):
             body.get("title"),
             short_name=body.get("short_name"),
             note=body.get("note"),
+            expires=body.get("expires"),
             folder=body.get("folder"),
             source="agent",
             source_client=ctx.client,
@@ -571,6 +587,7 @@ def _edit(ctx, args, body):
             args["id"],
             title=body.get("title"),
             note=body.get("note"),
+            expires=body.get("expires"),
             folder=body.get("folder"),
             data=body.get("data"),
             short_name=body.get("short_name"),
@@ -788,7 +805,10 @@ COMMANDS = {
         body="content (required: Markdown, or HTML), format ('markdown' or 'html'; default "
         "markdown for a new page, the page's own for an update), title (default the first # heading or the HTML <title>), name (new "
         "pages only: up to 20 of a-z, 0-9 and -, shown before the code), note (private: "
-        "who it is for, up to 500 characters), folder (up to 60 characters), data: " + _DATA_MODE,
+        "who it is for, up to 500 characters), folder (up to 60 characters), data: "
+        + _DATA_MODE
+        + ", expires: "
+        + _EXPIRES,
         example={
             "request": "POST LINK?cmd=PUBLISH",
             "body": {"content": "# Lunch menu\n\n- Soup\n- Salad", "name": "menu"},
@@ -822,7 +842,8 @@ COMMANDS = {
         "Make a short address that redirects to url. Needs a confirmed email on the account.",
         True,
         _shorten,
-        body="url (required: a full http(s) address), name (up to 20 of a-z, 0-9 and -), short_name (4–30 of a-z, 0-9 and -, no random code), title, note, folder",
+        body="url (required: a full http(s) address), name (up to 20 of a-z, 0-9 and -), short_name (4–30 of a-z, 0-9 and -, no random code), title, note, folder, expires: "
+        + _EXPIRES,
         example={
             "request": "POST LINK?cmd=SHORTEN",
             "body": {"url": "https://example.com/a/very/long/address", "name": "docs"},
@@ -836,17 +857,23 @@ COMMANDS = {
                     "target": "https://example.com/a/very/long/address",
                     "address": "https://simplesites.app/docs-P2xR8sLm4Q",
                     "status": "published",
+                    "owner_expires_at": None,
                 },
             },
         },
     ),
     "EDIT_SITE": Command(
-        "Change a title, private note, folder or page data mode; its content and address "
+        "Change a title, private note, folder, expiry or page data mode; its content and address "
         "stay. Only the fields sent change.",
         True,
         _edit,
         args=_SITE_ID,
-        body="title, note ('' clears it), folder ('' for none), short_name: " + _SHORT_NAME + ", data: " + _DATA_MODE,
+        body="title, note ('' clears it), folder ('' for none), short_name: "
+        + _SHORT_NAME
+        + ", data: "
+        + _DATA_MODE
+        + ", expires: "
+        + _EXPIRES,
         example={
             "request": "POST LINK?cmd=EDIT_SITE&id=3",
             "body": {"folder": "Board", "note": "For the October board meeting"},
@@ -865,7 +892,7 @@ COMMANDS = {
         },
     ),
     "REPUBLISH": Command(
-        "Bring a taken-down page or link back, at the same address.",
+        "Bring a taken-down page or link back, at the same address. An expiry that has passed is cleared.",
         True,
         _status("published"),
         args=_SITE_ID,
@@ -902,6 +929,8 @@ def _guide(ctx, row, today) -> dict:
             "fill_template": _FILL_GUIDE,
             "publish": "PUBLISH, then give the user the address from the answer",
             "update_page": "PUBLISH with ?id= and the whole new content: the address stays",
+            "expire": "expires on PUBLISH, SHORTEN or EDIT_SITE (30m, 12h, 7d, or an ISO date or date-time, '' clears). "
+            "The site is taken down and kept. REPUBLISH brings it back.",
             "copy_page": "COPY_SITE with ?id= makes a second page at a new address",
             "take_down": "UNPUBLISH; REPUBLISH brings it back. Only the user can delete",
         },
@@ -911,7 +940,7 @@ def _guide(ctx, row, today) -> dict:
             *extension.guide_lines(),
             "Pages are unlisted, not secret: never put passwords or keys in one.",
             "A signed file URL already handed out can keep working for at most 12 hours after a takedown, "
-            "unpublish or password change.",
+            "unpublish, expiry or password change.",
         ],
     }
 

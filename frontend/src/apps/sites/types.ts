@@ -15,6 +15,7 @@ export interface Site {
   status: 'published' | 'unpublished';
   suspended_at?: string;
   expires_at?: string | null;
+  owner_expires_at?: string | null;
   short_name?: string | null;
   short_grace_until?: string | null;
   data_url?: string;

@@ -31,6 +31,7 @@ export function copySite(id: number): Promise<Site> {
 export function updateSite(
   id: number,
   fields: {
+    expires?: string;
     status?: Site['status'];
     /** New content: the address and everything else about the page stay. */
     content?: string;
