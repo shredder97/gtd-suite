@@ -138,6 +138,7 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
             sites.update,
             owner,
             site_id,
+            body_only=True,
             content=body.content,
             fmt=body.format,
             title=body.title,
