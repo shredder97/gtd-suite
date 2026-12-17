@@ -27,6 +27,7 @@ export function createLink(link: { url: string; name?: string; short_name?: stri
 export function updateSite(
   id: number,
   fields: {
+    expires?: string;
     status?: Site['status'];
     title?: string;
     password?: string;

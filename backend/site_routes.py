@@ -9,7 +9,7 @@ person decides); agents can only unpublish.
     POST   /sites                    a new page
     POST   /sites/links              a new short link
     GET    /sites/{id}               one page (with its content) or link
-    PUT    /sites/{id}               content, format, title and/or status, all or nothing
+    PUT    /sites/{id}               content, format, title, status and/or expiry, all or nothing
     DELETE /sites/{id}               gone for good
     GET    /sites/{id}/data           records newest first, before cursor
     DELETE /sites/{id}/data           clear records (the browser only)
@@ -84,7 +84,15 @@ def list_sites(
 @router.post("/sites")
 def create_page(body: SiteCreate, owner: int = Depends(active_owner)):
     return _call(
-        sites.publish, owner, body.content, body.format, body.title, body.name, note=body.note, folder=body.folder
+        sites.publish,
+        owner,
+        body.content,
+        body.format,
+        body.title,
+        body.name,
+        note=body.note,
+        folder=body.folder,
+        expires=body.expires,
     )
 
 
@@ -99,6 +107,7 @@ def create_link(body: SiteLinkCreate, owner: int = Depends(active_owner)):
         short_name=body.short_name,
         note=body.note,
         folder=body.folder,
+        expires=body.expires,
     )
 
 
@@ -145,6 +154,7 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
             password=body.password,
             note=body.note,
             folder=body.folder,
+            expires=body.expires,
             data=body.data,
             short_name=body.short_name,
         )

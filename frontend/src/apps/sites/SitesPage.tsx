@@ -221,12 +221,14 @@ function SuperShortPanel({
 }
 
 function Row({
+  now,
   site,
   shortUsed,
   shortCap,
   onChanged,
   onError,
 }: {
+  now: number;
   site: Site;
   shortUsed: number;
   shortCap?: number;
@@ -234,8 +236,10 @@ function Row({
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [now] = useState(Date.now);
-  const live = site.status === 'published';
+  const expiry = site.owner_expires_at;
+  const expired = !!expiry && Date.parse(expiry) <= now;
+  const live = site.status === 'published' && !expired;
+  const when = expiry ? new Date(expiry).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
   // The account may add locks; taking a lock off is always allowed.
   const session = useSession().session;
   const canLock = site.kind === 'page' && mayLockPage(session);
@@ -306,12 +310,19 @@ function Row({
       <div className="flex flex-wrap items-baseline gap-2">
         <span className="font-heading font-bold text-charcoal">{site.title || 'Untitled'}</span>
         <span className="text-xs text-muted">
-          {site.suspended_at ? 'Taken down by the operator' : live ? 'Live' : 'Taken down'}
+          {site.suspended_at
+            ? 'Taken down by the operator'
+            : live
+              ? 'Live'
+              : expired
+                ? `Expired ${when}`
+                : 'Taken down'}
           {site.kind === 'page' && ` · ${sizeLabel(site.size ?? site.bytes ?? 0)}`}
           {site.layout === 'files' && ` · ${site.file_count} files`}
           {` · ${site.updated_at.slice(0, 10)}`}
           {showsViews(site) && ` · ${site.views} ${site.views === 1 ? 'view' : 'views'}`}
           {site.locked && ' · 🔒 Password'}
+          {live && expiry && ` · Expires ${when}`}
         </span>
         {site.folder && (
           <span className="rounded-full bg-sand px-2 py-0.5 text-xs text-charcoal">📁 {site.folder}</span>
@@ -398,6 +409,29 @@ function Row({
         >
           {live ? 'Take down' : 'Put back up'}
         </button>
+        {live && (
+          <select
+            aria-label="Expiry"
+            disabled={busy}
+            value=""
+            className={smallBtn}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value)
+                void run(
+                  () => updateSite(site.id, { expires: value === 'never' ? '' : value }),
+                  'Could not set the expiry. Try again.',
+                );
+            }}
+          >
+            <option value="">{expiry ? 'Change expiry…' : 'Expires…'}</option>
+            {expiry && <option value="never">Never</option>}
+            <option value="1h">In 1 hour</option>
+            <option value="1d">In 1 day</option>
+            <option value="7d">In 7 days</option>
+            <option value="30d">In 30 days</option>
+          </select>
+        )}
         {site.kind === 'page' && (
           <button
             type="button"
@@ -749,6 +783,11 @@ function NewLink({ cap, onMade }: { cap: number | undefined; onMade: (site: Site
 }
 
 export function SitesPage() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const sessionCaps = useSession().session?.caps;
   const [sites, setSites] = useState<Site[] | null>(null);
   const [caps, setCaps] = useState<SiteCaps | null>(null);
@@ -826,6 +865,7 @@ export function SitesPage() {
           {rows.map((site) => (
             <Row
               key={site.id}
+              now={now}
               site={site}
               shortUsed={shortUsed}
               shortCap={caps?.short_names}

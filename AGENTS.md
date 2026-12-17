@@ -65,7 +65,8 @@ backend/
                  caps (site_caps_for), one update path, lookup and render for pages.py, view
                  counts (count_view in memory, flush_views each minute; shown on a raised level); page data
                  (visitor/owner records, indexed fields, quota counters, read cursors and browser Clear);
-                 templates others fill in (finish, fill_template: one transaction, one output per date)
+                 templates others fill in (finish, fill_template: one transaction, one output per date);
+                 optional owner expiry (owner_expires_at, expire_due each minute)
   sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH and SITE_SYNC commands
                  meeting_guide (meeting_kit/: guide.md plus kit/, vendored from the skills repo at SOURCE by
                  scripts/sync-meeting-kit.sh) and meeting_enable_own_address
@@ -331,7 +332,7 @@ the call budget charged; every other request goes to FastMCP untouched.
   Daily ListObjectsV2 reconciliation deletes sites/ keys missing from inventory and older than
   24 hours, catching PUTs that finish after GC or admin delete. Restore keeps the live inventory
   and restores missing-blob sites unpublished. Agents never delete files or blobs.
-  A signed file URL handed out before a takedown, unpublish or password change can keep
+  A signed file URL handed out before a takedown, unpublish, expiry or password change can keep
   working until it expires, at most 12 hours. `sites._servable_sql` covers every public
   lookup and visitor data route; suspension and expiry cannot be bypassed through an old
   path. Only `admin.py site-down/site-up` changes `suspended_at`; republishing never does.
