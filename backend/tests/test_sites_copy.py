@@ -211,3 +211,9 @@ def test_locked_copy_needs_the_locking_feature(lid):
         sites.duplicate(lid, original["id"])
     assert len(sites.list_sites(lid)) == 1
     assert sites.get_site(lid, original["id"])["locked"]
+
+
+def test_copy_starts_without_the_owner_expiry(lid):
+    original = sites.publish(lid, "# Menu", expires="7d")
+    assert original["owner_expires_at"]
+    assert sites.duplicate(lid, original["id"])["owner_expires_at"] is None

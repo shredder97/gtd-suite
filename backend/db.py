@@ -181,7 +181,8 @@ CREATE TABLE IF NOT EXISTS sites (
     data          TEXT NOT NULL DEFAULT '',
     data_read_at  TEXT,
     data_bytes    INTEGER NOT NULL DEFAULT 0,
-    data_records  INTEGER NOT NULL DEFAULT 0
+    data_records  INTEGER NOT NULL DEFAULT 0,
+    owner_expires_at TEXT  -- step 47: the owner's expiry (sites.expire_due); NULL = never
 );
 CREATE INDEX IF NOT EXISTS idx_sites_list ON sites(list_id, kind);
 
@@ -872,6 +873,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     46. `ai_tools.via`: backfill key and staff link calls by name (a key that has been used),
         approximately. A key
         and an AI with the same name share one row on that account.
+    47. `sites.owner_expires_at`: optional owner expiry, indexed for published sites only.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module
 
@@ -1006,12 +1008,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 ("host", "TEXT"),
                 ("suspended_at", "TEXT"),
                 ("expires_at", "TEXT"),
+                ("owner_expires_at", "TEXT"),
                 ("legacy_path", "INTEGER DEFAULT 0"),
             ):
                 if name not in have:
                     conn.execute(f"ALTER TABLE sites ADD COLUMN {name} {declaration}")
             if "legacy_path" not in have:
                 conn.execute(f"UPDATE sites SET legacy_path = 1 WHERE {sites.LEGACY_PATH_SQL}")
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_sites_owner_expires ON sites(owner_expires_at) "
+                "WHERE status = 'published' AND owner_expires_at IS NOT NULL"
+            )
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_sites_host ON sites(host) WHERE host IS NOT NULL")
             for row in conn.execute("SELECT id, name FROM sites WHERE kind = 'page' AND host IS NULL").fetchall():
                 while True:
