@@ -67,7 +67,7 @@ backend/
                  (visitor/owner records, indexed fields, quota counters, read cursors and browser Clear);
                  templates others fill in (finish, fill_template: one transaction, one output per date);
                  optional owner expiry (owner_expires_at, expire_due each minute)
-  sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH and SITE_SYNC commands
+  sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH, COPY_SITE and SITE_SYNC commands
                  meeting_guide (meeting_kit/: guide.md plus kit/, vendored from the skills repo at SOURCE by
                  scripts/sync-meeting-kit.sh), meeting_setup and meeting_enable_own_address
   meetings.py    morning meetings assembled from the kit (meeting_setup): create, refresh, add or revoke a

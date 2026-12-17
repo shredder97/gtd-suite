@@ -176,6 +176,7 @@ def test_route_table_is_exactly_the_planned_surface(client):
         ("GET", f"{a}/sites/{{site_id}}"),
         ("PUT", f"{a}/sites/{{site_id}}"),
         ("DELETE", f"{a}/sites/{{site_id}}"),
+        ("POST", f"{a}/sites/{{site_id}}/copy"),
         ("POST", f"{a}/sites/{{site_id}}/zip-link"),
         ("GET", f"{a}/sites/{{site_id}}/short-name"),
         ("GET", f"{a}/sites/{{site_id}}/data"),

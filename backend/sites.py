@@ -751,6 +751,56 @@ def _delete_site_in(conn, list_id: int, site_id: int) -> None:
     conn.execute("DELETE FROM sites WHERE id = ? AND list_id = ?", (site_id, list_id))
 
 
+def duplicate(
+    list_id: int, site_id: int, *, name=None, title=None, source: str = "ui", source_client: str | None = None
+) -> dict:
+    """Copy a page verbatim to a new address, keeping its status and lock.
+    Embedded data URLs and owner keys still refer to the original page."""
+    name = _name(name) if name is not None else None
+    title = _title(title) if title is not None else None
+    with db.transaction() as conn:
+        row = _row(conn, list_id, site_id, "page")
+        if row["suspended_at"] is not None:
+            raise ValidationError("A page taken down by the operator cannot be copied.")
+        _check_cap(conn, list_id, "page")
+        if row["password_hash"]:  # a copy is a new locked page: the same gate as locking one
+            _may_lock(conn, list_id, row)
+        if row["layout"] == "files":
+            _sync_ready_in(conn, list_id, row["size"])
+            manifest = file_manifest(conn, list_id, site_id)
+            if not manifest or any(not entry["object_key"] for entry in manifest):
+                raise ValidationError("Some files are missing. Sync the folder again before copying it.")
+        else:
+            _fits(row["size"], _page_bytes(conn, list_id))
+        new_id = _insert(
+            conn,
+            list_id,
+            kind="page",
+            name=row["name"] if name is None else name,
+            title=row["title"] if title is None else title,
+            format=row["format"],
+            body=row["body"],
+            layout=row["layout"],
+            size=row["size"],
+            bytes=row["bytes"],
+            legacy_path=row["legacy_path"],
+            note=row["note"],
+            folder=row["folder"],
+            status=row["status"],
+            password_hash=row["password_hash"],
+            data=row["data"] if row["data"] and _data_caps(conn, list_id)[0] else "",
+            source=source,
+            source_client=source_client,
+        )
+        if row["layout"] == "files":
+            conn.execute(
+                "INSERT INTO site_files (site_id, list_id, path, sha256, bytes, content_type) "
+                "SELECT ?, list_id, path, sha256, bytes, content_type FROM site_files WHERE list_id = ? AND site_id = ?",
+                (new_id, list_id, site_id),
+            )
+        return _view(_row(conn, list_id, new_id), _shows_views(conn, list_id))
+
+
 def delete_site(list_id: int, site_id: int) -> None:
     """The browser's delete: the row is gone, and its place under the cap is free."""
     with db.transaction() as conn:
