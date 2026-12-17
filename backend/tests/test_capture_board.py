@@ -144,3 +144,25 @@ def test_the_projects_and_archived_checks_run_inside_the_write(client, made, mon
     monkeypatch.setattr(lists, "apps_on", spy)
     assert _post(client, made, board=made["board"]["id"]).status_code == 200
     assert seen == [True]
+
+
+def test_a_link_rotated_before_the_write_adds_nothing_and_is_a_wrong_token(client, made, monkeypatch):
+    # Rotated between the router's lookup and the write: the guard, in the write's own transaction.
+    real = boards.create_card
+
+    def rotate_first(*args, **kwargs):
+        lists.rotate_capture(made["list_id"])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(boards, "create_card", rotate_first)
+    monkeypatch.setattr(ratelimit, "bad_token_limiter", IPRateLimiter(window=600, max_hits=1))
+    res = _post(client, made, board=made["board"]["id"])
+    assert res.status_code == 404 and res.json() != {"detail": "Project not found"}
+    assert boards.list_boards(made["list_id"])[0]["cards"] == 0
+    # It was charged as a miss: the one-hit bucket is now empty.
+    assert client.post("/api/c/not-a-real-token", json={"text": "x"}).status_code == 429
+
+
+def test_the_first_of_repeated_boards_is_the_one_kept(client, built, made):
+    token = made["capture_token"]
+    assert 'manifest.webmanifest?board=7"' in client.get(f"/c/{token}?board=7&board=8").text

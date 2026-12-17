@@ -932,7 +932,9 @@ def _capture(token: str, text: str, board: int | None = None) -> dict:
     if board is None:
         return service.capture(list_id, text)
     try:
-        return boards.capture_card(list_id, board, text)
+        return boards.capture_card(list_id, board, text, token)
+    except boards.CaptureGone:
+        raise
     except NotFoundError:
         raise _NoSuchBoard
 

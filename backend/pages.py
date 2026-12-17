@@ -295,7 +295,8 @@ def retired_web_link(token: str = "", rest: str = ""):
 def _board_query(request: Request) -> str:
     """A project's capture link (`?board=<id>`) as a query to carry on, or "".
     Digits only, so it is safe in the page's HTML; the page never reads the board."""
-    board = request.query_params.get("board", "")
+    # The first, as the page's URLSearchParams.get reads it, so page and manifest agree.
+    board = next(iter(request.query_params.getlist("board")), "")
     return f"?board={board}" if board.isascii() and board.isdigit() and len(board) <= 18 else ""
 
 

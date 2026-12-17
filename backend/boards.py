@@ -920,7 +920,11 @@ def create_card(
 CAPTURE_CLIENT = "Capture link"
 
 
-def capture_card(list_id: int, board_id: int, text: str) -> dict:
+class CaptureGone(NotFoundError):
+    """The capture link stopped resolving to this list before the write: a wrong link."""
+
+
+def capture_card(list_id: int, board_id: int, text: str, token: str) -> dict:
     """A card in the project's Triage from the write-only capture link, the way Trello's
     email-to-board makes one: the first line is the title, the rest the notes (all of it
     when the first line is clipped). By id only: a name would let a link holder probe
@@ -938,6 +942,9 @@ def capture_card(list_id: int, board_id: int, text: str) -> dict:
     def guard(conn) -> None:
         # Inside the write: an archived project, or any while Projects is off, answers as
         # a missing one, so the link never learns that it exists and nothing is written.
+        # The link itself is checked again too: one rotated since its lookup writes nothing.
+        if lists.resolve_capture(token) != list_id:
+            raise CaptureGone("Unknown capture token")
         row = conn.execute("SELECT status FROM boards WHERE id = ? AND list_id = ?", (board_id, list_id)).fetchone()
         if row is None or row["status"] != "active" or "projects" not in lists.apps_on(list_id):
             raise NotFoundError(f"Project not found: {board_id}")
