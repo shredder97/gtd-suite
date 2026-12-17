@@ -68,7 +68,7 @@ def records(lid, page_id):
 
 
 def tokens():
-    return [r[0] for r in db.get_db().execute("SELECT token FROM board_links")]
+    return [r[0] for r in db.get_db().execute("SELECT token FROM board_links ORDER BY rowid")]
 
 
 def finish(page_id, record, **kw):
@@ -92,7 +92,7 @@ def broken(lid):
 def check_pages(lid):
     """Every page filled, safe, and holding only what it may."""
     s = state(lid)
-    key, token = row(s["store"])["owner_key"], (tokens() or [None])[0]
+    key, token = row(s["store"])["owner_key"], (tokens() or [None])[-1]
     store, events = sites.get_site(lid, s["store"])["data_url"], sites.get_site(lid, s["events"])["data_url"]
     pages = {p: html(lid, p) for p in (s["meeting"], s["setup"], *s["builders"].values())}
     for page in pages.values():
@@ -721,7 +721,10 @@ def test_one_builder_down_does_not_lock_the_meeting(lid, how):
         sites.update(lid, ben, data="off")
     else:
         sites.link_template(lid, ben, None)
-    held = lambda: how != "missing" and [row(ben)[k] for k in ("status", "fills", "data")]  # noqa: E731
+
+    def held():
+        return how != "missing" and [row(ben)[k] for k in ("status", "fills", "data")]
+
     before = held()
     for made in (run(lid, "refresh"), run(lid, "add_host", host="Di"), meetings.run(lid, "get")["meetings"][0]):
         shown = {b["host"]: b for b in made["builders"]}
@@ -872,9 +875,16 @@ def test_a_revoke_never_republishes_a_page_and_says_it_is_down(lid, role):
 def test_repair_never_drops_a_working_host(lid):
     """Key off and a page gone leave the Builders linked; a restore unlinks every one."""
     create(lid, hosts=[ANA, "Ben", "Cy"])
-    key_off = lambda: sites.owner_key(lid, state(lid)["store"], "off")  # noqa: E731
-    gone = lambda: sites.delete_site(lid, state(lid)["events"])  # noqa: E731
-    meeting_gone = lambda: sites.delete_site(lid, state(lid)["meeting"])  # noqa: E731
+
+    def key_off():
+        return sites.owner_key(lid, state(lid)["store"], "off")
+
+    def gone():
+        return sites.delete_site(lid, state(lid)["events"])
+
+    def meeting_gone():
+        return sites.delete_site(lid, state(lid)["meeting"])
+
     for damage in (key_off, gone, meeting_gone):
         damage()
         before = everything()
@@ -1053,7 +1063,7 @@ def test_two_creates_at_once_make_one_meeting(lid):
         try:
             kw = {"client_ref": "daily", "template": copy.deepcopy(TEMPLATE), "hosts": [ANA, ODD]}
             answers.append(meetings.run(lid, "create", **kw))
-        except Exception as e:  # noqa: BLE001  shown by the assert below
+        except (ValidationError, sqlite3.IntegrityError) as e:
             answers.append(e)
 
     threads = [threading.Thread(target=go) for _ in range(2)]
@@ -1119,7 +1129,10 @@ async def test_a_chat_revoke_of_a_meeting_made_the_old_way(connect, lid, acct): 
         sites.add_record(made["store"][0], "owner", {"kind": "template"}, list_id=lid)
         listed = (await call(c, "site_list"))["sites"]
         assert {(p["title"], p["note"]) for p in listed} == {("Setting up", "")}
-        starts = lambda kind: [p for p in listed if p["address"].startswith(f"https://{kind}-")]  # noqa: E731
+
+        def starts(kind):
+            return [p for p in listed if p["address"].startswith(f"https://{kind}-")]
+
         for kind, ids in made.items():
             assert sorted(p["id"] for p in starts(kind)) == sorted(ids)
         said = sites.address(row(made["builder"][1]))  # the owner says which Builder is that host's

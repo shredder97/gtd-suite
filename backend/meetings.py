@@ -349,8 +349,13 @@ class _Work:
         conn, list_id, state = self.conn, self.list_id, self.state
         template = self.template()
         urls = self.board_urls(template["slides"], asked)
-        view = lambda page_id: sites._view(self.row_of(page_id), False)  # noqa: E731
-        put = lambda page_id, html: sites._update_in(conn, list_id, page_id, content=html)  # noqa: E731
+
+        def view(page_id):
+            return sites._view(self.row_of(page_id), False)
+
+        def put(page_id, html):
+            return sites._update_in(conn, list_id, page_id, content=html)
+
         store, events = view(state["store"])["data_url"], view(state["events"])["data_url"]
         deck = _inline("meeting.html", "render.js")
         put(state["meeting"], _fill(deck, BOARDS=urls, EVENTS_URL=events))
@@ -364,7 +369,10 @@ class _Work:
 
     def populate_setup(self) -> None:
         state, builders = self.state, self.state["builders"].items()
-        url = lambda role: sites._view(self.row_of(state[role]), False)["data_url"]  # noqa: E731
+
+        def url(role):
+            return sites._view(self.row_of(state[role]), False)["data_url"]
+
         html = _fill(
             _inline("setup.html", "nextup.js"),
             STORE_DATA=url("store"),
@@ -484,7 +492,10 @@ def _revoke(work: _Work, host: str) -> dict:
     s = work.state
     work.retire(host)
     if work.exists(s["store"]):
-        path = lambda: "/{name}-{code}/data".format(**work.row_of(s["store"]))  # noqa: E731
+
+        def path():
+            return "/{name}-{code}/data".format(**work.row_of(s["store"]))
+
         old = path()
         sites.new_address_in(work.conn, work.list_id, s["store"])
         for page_id in (*s["builders"].values(), s["setup"]):  # only the address: the rest of the page stays as it is
