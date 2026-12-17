@@ -27,6 +27,11 @@ export function saveInOrder(boardId: number, write: () => Promise<void>): Promis
   });
 }
 
+/** Settles once every save queued for the board has (it never rejects). */
+export function saved(boardId: number): Promise<void> {
+  return queues.get(boardId)?.saving ?? Promise.resolve();
+}
+
 export function backgroundClass(bg: string | undefined): string {
   if (!bg) return '';
   return (GRADIENTS as readonly string[]).includes(bg) ? `bc-bg-${bg}` : `bc-c-${bg} bc-bg-fill`;

@@ -36,7 +36,7 @@ import {
 } from './api';
 import type { CardTemplate } from './api';
 import { AutomationPanel } from './Automation';
-import { BackgroundPanel, backgroundClass, saveInOrder } from './Background';
+import { BackgroundPanel, backgroundClass, saved, saveInOrder } from './Background';
 import { CaptureLinkPanel } from './CaptureLink';
 import { CardTableView } from './CardTableView';
 import { dropIndex, moveLocal } from './boardOps';
@@ -711,17 +711,20 @@ function BoardContent({ boardId }: { boardId: number }) {
   const today = todayStr();
 
   const reload = useCallback((): Promise<Board | null> => {
-    return getBoard(boardId).then(
-      (next) => {
-        setBoard(next);
-        return next;
-      },
-      (e) => {
-        if (e instanceof ApiError && e.status === 404) setMissing(true);
-        else setError(apiErrorMessage(e, 'Could not load the board.'));
-        return null;
-      },
-    );
+    // After this board's pending background saves, so coming back mid-save loads the newest pick.
+    return saved(boardId)
+      .then(() => getBoard(boardId))
+      .then(
+        (next) => {
+          setBoard(next);
+          return next;
+        },
+        (e) => {
+          if (e instanceof ApiError && e.status === 404) setMissing(true);
+          else setError(apiErrorMessage(e, 'Could not load the board.'));
+          return null;
+        },
+      );
   }, [boardId]);
   useEffect(() => {
     void reload();

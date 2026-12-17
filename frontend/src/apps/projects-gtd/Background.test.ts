@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 import { BoardPage } from './BoardPage';
-import { backgroundClass, saveInOrder } from './Background';
+import { backgroundClass, saved, saveInOrder } from './Background';
 
 function deferred() {
   let resolve!: () => void;
@@ -49,6 +49,19 @@ describe('saveInOrder', () => {
     await expect(earlier).resolves.toBe(false);
     await expect(latest).rejects.toThrow('last failed');
     await expect(saveInOrder(11, async () => undefined)).resolves.toBe(true);
+  });
+
+  it('lets a board load wait for its pending saves', async () => {
+    const first = deferred();
+    const order: string[] = [];
+    void saveInOrder(14, () => first.promise.then(() => void order.push('saved')));
+    const load = saved(14).then(() => void order.push('loaded'));
+    await Promise.resolve();
+    expect(order).toEqual([]);
+    first.reject(new Error('failed'));
+    await load;
+    expect(order).toEqual(['loaded']); // a failed save still lets the load go on
+    await saved(15); // a board with nothing pending loads at once
   });
 
   it('lets another board save while the first is waiting', async () => {
