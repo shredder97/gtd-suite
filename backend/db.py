@@ -186,6 +186,17 @@ CREATE TABLE IF NOT EXISTS sites (
 );
 CREATE INDEX IF NOT EXISTS idx_sites_list ON sites(list_id, kind);
 
+-- One row per page or link for each day with views on the list's calendar.
+CREATE TABLE IF NOT EXISTS site_views (
+    site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    day     TEXT NOT NULL,  -- YYYY-MM-DD
+    views   INTEGER NOT NULL,
+    PRIMARY KEY (site_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_site_views_list ON site_views(list_id);
+CREATE INDEX IF NOT EXISTS idx_site_views_day ON site_views(day);
+
 CREATE TABLE IF NOT EXISTS site_blobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     list_id INTEGER NOT NULL REFERENCES lists(id),
@@ -875,6 +886,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
         approximately. A key
         and an AI with the same name share one row on that account.
     47. `sites.owner_expires_at`: optional owner expiry, indexed for published sites only.
+    48. Sites views by day: `site_views` is a new table (in _SCHEMA); nothing here.
     49. `boards.background` (in _BOARD_COLUMNS): a plain added column; no board has a background yet.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module

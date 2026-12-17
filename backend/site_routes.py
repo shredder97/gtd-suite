@@ -12,6 +12,7 @@ person decides); agents can only unpublish.
     POST   /sites/{id}/copy          a copy at a new address
     PUT    /sites/{id}               content, format, title, status and/or expiry, all or nothing
     DELETE /sites/{id}               gone for good
+    GET    /sites/{id}/views?days=30  daily views for the last 7, 30, 90 or 365 days
     GET    /sites/{id}/data           records newest first, before cursor
     DELETE /sites/{id}/data           clear records (the browser only)
 """
@@ -179,6 +180,11 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
 def delete_site(site_id: int, owner: int = Depends(active_owner)):
     _call(sites.delete_site, owner, site_id)
     return {"ok": True}
+
+
+@router.get("/sites/{site_id}/views")
+def read_views(site_id: int, days: int = 30, owner: int = Depends(active_owner)):
+    return _call(sites.views_by_day, owner, site_id, days)
 
 
 @router.get("/sites/{site_id}/data")
