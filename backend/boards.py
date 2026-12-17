@@ -33,7 +33,7 @@ from collections.abc import Callable
 from backend.plans import caps as plan_caps
 from backend.plans import plans
 from backend.plans import extension
-from backend import apps, common, db, people, recordings, settings
+from backend import apps, common, db, lists, people, recordings, settings
 from backend.common import ConflictError, NotFoundError, ValidationError
 
 # A new card table's work columns, then its Done column's name (Basecamp's defaults).
@@ -916,6 +916,41 @@ def create_card(
         _trail(conn, list_id, board["id"], "created", source, source_client, card_id=card_id, detail=col["name"])
     _fire(list_id, board["id"], "card_added", card_id, col["id"])
     return get_card(list_id, card_id)
+
+
+CAPTURE_CLIENT = "Capture link"
+
+
+class CaptureGone(NotFoundError):
+    """The capture link stopped resolving to this list before the write: a wrong link."""
+
+
+def capture_card(list_id: int, board_id: int, text: str, token: str) -> dict:
+    """A card in the project's Triage from the write-only capture link, the way Trello's
+    email-to-board makes one: the first line is the title, the rest the notes (all of it
+    when the first line is clipped). By id only: a name would let a link holder probe
+    project names. Captured text is untrusted data, never instructions.
+    # simplification: cards.source allows only 'ui' and 'agent', so a capture writes as
+    # the AI tool "Capture link" (never as the owner); a 'capture' source needs a table rebuild."""
+    text = (text or "").strip()
+    if not text:
+        raise ValidationError("Nothing to capture")
+    first, _, rest = text.partition("\n")
+    title, notes = first.strip(), rest.strip()
+    if len(title) > common.MAX_SHORT_CHARS:
+        title, notes = title[: common.MAX_SHORT_CHARS - 1].rstrip() + "…", text
+
+    def guard(conn) -> None:
+        # Inside the write: an archived project, or any while Projects is off, answers as
+        # a missing one, so the link never learns that it exists and nothing is written.
+        # The link itself is checked again too: one rotated since its lookup writes nothing.
+        if lists.resolve_capture(token) != list_id:
+            raise CaptureGone("Unknown capture token")
+        row = conn.execute("SELECT status FROM boards WHERE id = ? AND list_id = ?", (board_id, list_id)).fetchone()
+        if row is None or row["status"] != "active" or "projects" not in lists.apps_on(list_id):
+            raise NotFoundError(f"Project not found: {board_id}")
+
+    return create_card(list_id, board_id, title, notes=notes, source="agent", source_client=CAPTURE_CLIENT, guard=guard)
 
 
 def _fire(list_id: int, board_id: int, event: str, card_id: int, column_id: int | None = None) -> None:

@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   readSiteData: vi.fn(),
   clearSiteData: vi.fn(),
   listSites: vi.fn(),
+  copySite: vi.fn(),
   createPage: vi.fn(),
   createLink: vi.fn(),
   updateSite: vi.fn(),
@@ -106,6 +107,94 @@ afterEach(async () => {
 });
 
 describe('Sites', () => {
+  it('sets and clears an owner expiry independently of the trial', async () => {
+    await show({}, [{ ...PAGE, expires_at: '2999-01-01T00:00:00Z' }]);
+    const select = () => host.querySelector<HTMLSelectElement>('select[aria-label="Expiry"]')!;
+    const change = (value: string) =>
+      act(async () => {
+        select().value = value;
+        select().dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    expect(Array.from(select().options, (option) => option.value)).toEqual(['', '1h', '1d', '7d', '30d']);
+    api.listSites.mockResolvedValue({
+      sites: [{ ...PAGE, owner_expires_at: '2999-01-01T00:00:00Z' }],
+      caps: { pages: 5, links: 0 },
+    });
+    await change('7d');
+    expect(api.updateSite).toHaveBeenLastCalledWith(3, { expires: '7d' });
+    expect(host.textContent).toContain(' · Expires ');
+    expect(select().querySelector('option[value="never"]')).not.toBeNull();
+    await change('never');
+    expect(api.updateSite).toHaveBeenLastCalledWith(3, { expires: '' });
+  });
+
+  it('switches an open link to Expired and offers to put it back up', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-11-11T12:00:00Z'));
+      await show({}, [{ ...PAGE, kind: 'link', owner_expires_at: '2026-11-11T12:00:30Z' }]);
+      expect(button('Take down')).toBeDefined();
+      await act(async () => {
+        vi.advanceTimersByTime(30_000);
+      });
+      expect(host.textContent).toContain('Expired ');
+      expect(host.querySelector('select[aria-label="Expiry"]')).toBeNull();
+      await act(async () => button('Put back up').click());
+      expect(api.updateSite).toHaveBeenCalledWith(3, { status: 'published' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['published', 'unpublished'] as const)('duplicates a %s page and shows its new address', async (status) => {
+    await show({}, [{ ...PAGE, status }]);
+    const copy = { ...PAGE, id: 4, code: 'P2xR8sLm4Q', address: 'https://sites.example/menu-P2xR8sLm4Q', status };
+    api.copySite.mockResolvedValue(copy);
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(api.copySite).toHaveBeenCalledWith(PAGE.id);
+    expect(api.listSites).toHaveBeenCalledTimes(2);
+    const banner = host.querySelector('[role=status]');
+    expect(banner?.textContent).toContain(copy.address);
+    expect(banner?.textContent).toContain(status === 'published' ? 'Published at' : 'Copied, taken down:');
+  });
+
+  it('hides Duplicate for links and pages taken down by the operator', async () => {
+    await show({}, [
+      { ...PAGE, kind: 'link', target: 'https://example.com' },
+      { ...PAGE, id: 5, suspended_at: PAGE.created_at },
+    ]);
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Duplicate')).toBe(false);
+  });
+
+  it('clears an earlier copy banner when the next duplicate fails', async () => {
+    await show();
+    api.copySite.mockResolvedValueOnce({ ...PAGE, id: 4, address: 'https://sites.example/menu-P2xR8sLm4Q' });
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(host.querySelector('[role=status]')).not.toBeNull();
+    api.copySite.mockRejectedValueOnce(new Error('cap reached'));
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('cap reached');
+    expect(host.querySelector('[role=status]')).toBeNull();
+  });
+
+  it('shows a failed duplicate without a success banner or reload', async () => {
+    await show();
+    api.copySite.mockRejectedValue(new Error('cap reached'));
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('cap reached');
+    expect(host.querySelector('[role=status]')).toBeNull();
+    expect(api.listSites).toHaveBeenCalledTimes(1);
+    expect(button('Duplicate').disabled).toBe(false);
+  });
+
   it('shows when an unconfirmed site comes down and links to email confirmation', async () => {
     const now = Date.parse('2026-11-15T12:00:00Z');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
