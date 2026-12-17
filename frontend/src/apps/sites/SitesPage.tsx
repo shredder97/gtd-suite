@@ -927,10 +927,11 @@ export function SitesPage() {
     setMade(site);
     load();
   };
-  // A row's action failed: a "made" note from an earlier action is no longer what just happened.
+  // A row's action starts ('') or fails: a "made" note from an earlier action is no longer
+  // what just happened, and its banner remounts for the next one.
   const onRowError = (message: string) => {
     setError(message);
-    if (message) setMade(null);
+    setMade(null);
   };
   // A row changed: the "made" note may now point at something taken down or deleted.
   const onChanged = () => {
