@@ -330,3 +330,9 @@ export interface Bookmark {
   project_id: number;
   created_at: string;
 }
+
+export interface TrelloImport {
+  project: { id: number; name: string };
+  imported: { columns: number; cards: number; labels: number; subtasks: number; comments: number; people: number };
+  skipped: { archived_lists: number; archived_cards: number; labels: number; assignments: number; authors: number };
+}

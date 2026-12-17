@@ -12,6 +12,7 @@ import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-r
 import { ApiError, apiErrorMessage } from '../../core/api/client';
 import { todayStr } from '../todo-gtd/util';
 import {
+  exportBoard,
   addColumn,
   archiveAllCards,
   archivedCards,
@@ -1031,6 +1032,13 @@ function BoardContent({ boardId }: { boardId: number }) {
               items={[
                 { label: 'Labels…', onClick: () => setLabels(true) },
                 { label: 'Background…', hidden: board.status !== 'active', onClick: () => setPickingBg(true) },
+                ...(['json', 'csv'] as const).map((format) => ({
+                  label: `Export as ${format.toUpperCase()}`,
+                  onClick: () =>
+                    void exportBoard(board.id, format, board.name).catch((e) =>
+                      setError(apiErrorMessage(e, 'Could not export this board.')),
+                    ),
+                })),
                 { label: 'Automation…', hidden: board.status !== 'active', onClick: () => setAutomating(true) },
                 { label: 'Capture link…', hidden: board.status !== 'active', onClick: () => setCapturing(true) },
                 {

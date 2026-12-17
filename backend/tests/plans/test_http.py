@@ -86,6 +86,8 @@ def test_route_table_is_exactly_the_planned_surface(client):
         ("GET", f"{a}/boards/{{board_id}}"),
         ("PUT", f"{a}/boards/{{board_id}}"),
         ("GET", f"{a}/boards/{{board_id}}/archived"),
+        ("GET", f"{a}/boards/{{board_id}}/export"),
+        ("POST", f"{a}/boards/import/trello"),
         ("GET", f"{a}/boards/{{board_id}}/link"),
         ("POST", f"{a}/boards/{{board_id}}/link"),
         ("POST", f"{a}/boards/{{board_id}}/columns"),
