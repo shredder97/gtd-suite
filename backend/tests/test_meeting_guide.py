@@ -13,8 +13,10 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from backend.tests.conftest import confirm_list
+from backend import sites
+from backend.tests.conftest import confirm_list, turn_on
 from backend.tests.test_mcp import call
+from backend.tests.test_meetings import row, tokens
 
 pytestmark = pytest.mark.anyio
 
@@ -40,6 +42,76 @@ async def test_the_command_serves_the_same_answer(http, acct):
     body = res.json()
     assert body["ok"] is True and set(body["files"]) == {"lean.md"}
     assert "meeting_enable_own_address" in body["guide"]
+
+
+async def test_setup_runs_from_only_the_mcp_answer(connect, http, acct, monkeypatch):
+    monkeypatch.setenv("SITES_CONTENT_DOMAIN", "content.example")
+    monkeypatch.setattr(sites, "FILL_SECONDS", 0)
+    lid = acct["id"]
+    confirm_list(lid)
+    turn_on(lid, "projects")
+    async with connect(f"http://testserver{acct['path']}") as c:
+        guide = (await call(c, "meeting_guide"))["guide"]
+        assert "SKILLS_COMMIT" not in guide and "pptx2slides.py" in guide and "fillable.py" in guide
+        assert (await call(c, "meeting_enable_own_address"))["sites_own_host"] is True
+        hosts = ["Ana", "Ben </script>"]
+        template = {
+            "title": "Morning meeting",
+            "schedule": [1, 2, 3, 4, 5],
+            "from": "2026-12-01",
+            "slides": [
+                {"type": "text", "title": "Good morning", "text": "Safety first"},
+                {"type": "board", "title": "Safety", "board": "safety"},
+                {"type": "text", "title": "Thank you", "nextup": True},
+            ],
+        }
+        created = await call(c, "meeting_setup", action="create", client_ref="daily", template=template, hosts=hosts)
+        made = created["meeting"]
+        assert [b["host"] for b in made["builders"]] == hosts
+        assert made["published"] == []
+        store = (await call(c, "site_get", id=made["store_id"]))["site"]
+        stored = await call(c, "site_data", id=made["store_id"])
+        roster = {"kind": "nextup", "op": "roster", "hosts": hosts, "from": template["from"]}
+        assert [r["data"] for r in stored["records"]] == [{"kind": "template", **template}, roster]
+
+        async def html(page_id):
+            return (await call(c, "site_get", id=page_id))["site"]["content"]
+
+        meeting = await html(made["meeting_id"])
+        setup = await html(made["setup"]["id"])
+        builders = {b["host"]: await html(b["id"]) for b in made["builders"]}
+        for page in (meeting, setup, *builders.values()):
+            assert '"__' not in page and "_JS*/" not in page
+            assert '</script>"' not in page  # a host's name never closes a script
+        key = row(made["store_id"])["owner_key"]
+        (token,) = tokens()
+        assert key and key in setup and token and token in meeting
+        assert store["data_url"] not in meeting
+        for builder in builders.values():
+            assert store["data_url"] in builder and key not in builder
+        assert key not in meeting
+
+        # Use the Finish address embedded in Ana's Builder, just as her browser does.
+        match = re.search(r'FINISH = "([^"]+)"', builders["Ana"])
+        assert match
+        finish = urlsplit(match[1])
+        assert finish.scheme == "https" and finish.path.endswith("/finish")
+        record = {
+            "date": "2026-12-01",
+            "title": "Morning meeting · 2026-12-01",
+            "host": "Ana",
+            "slides": template["slides"],
+        }
+        headers = {"Host": finish.netloc, "Origin": "https://builder.content.example"}
+        done = await http.post(finish.path, headers=headers, content=json.dumps(record).encode())
+        assert done.status_code == 200
+        url = done.json()["url"]
+        assert urlsplit(url).netloc.endswith(".content.example")
+        listed = await call(c, "meeting_setup", action="get")
+    for answer in (created, listed):
+        text = json.dumps(answer)
+        assert key not in text and token not in text
+    assert listed["meetings"][0]["published"] == [{"date": record["date"], "address": url, "status": "published"}]
 
 
 def test_the_kit_is_neutral():
