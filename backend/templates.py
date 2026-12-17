@@ -63,9 +63,19 @@ def make_project(
 
         now = common.now_iso()
         board_id = conn.execute(
-            "INSERT INTO boards (list_id, name, notes, dock, starts_on, ends_on, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (list_id, name, tpl["notes"], tpl["dock"], starts or tpl["starts_on"], moved(tpl["ends_on"]), now, now),
+            "INSERT INTO boards (list_id, name, notes, dock, starts_on, ends_on, background, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                list_id,
+                name,
+                tpl["notes"],
+                tpl["dock"],
+                starts or tpl["starts_on"],
+                moved(tpl["ends_on"]),
+                tpl["background"],
+                now,
+                now,
+            ),
         ).lastrowid
         assert board_id is not None  # A successful INSERT into a rowid table.
         columns = {}

@@ -28,6 +28,7 @@ import {
   moveCard,
   pressRule,
   sortColumn,
+  updateBoard,
   updateCard,
   updateColumn,
   updateItem,
@@ -35,6 +36,7 @@ import {
 } from './api';
 import type { CardTemplate } from './api';
 import { AutomationPanel } from './Automation';
+import { BackgroundPanel, backgroundClass, saveQueue } from './Background';
 import { CardTableView } from './CardTableView';
 import { dropIndex, moveLocal } from './boardOps';
 import { CardSheet } from './CardSheet';
@@ -664,6 +666,11 @@ function ColumnView(p: ColumnProps) {
 
 export function BoardPage() {
   const boardId = Number(useParams().id);
+  // Keep pending saves and their responses scoped to the board that started them.
+  return <BoardContent key={boardId} boardId={boardId} />;
+}
+
+function BoardContent({ boardId }: { boardId: number }) {
   const [params, setParams] = useSearchParams();
   const { me, reload: reloadPeople, people } = usePeople();
   const [project, setProject] = useState<Project | null>(null);
@@ -674,6 +681,9 @@ export function BoardPage() {
   const [opened, setOpened] = useState<Card | null>(null);
   const [archived, setArchived] = useState<Card[] | null>(null);
   const [labels, setLabels] = useState(false);
+  const [pickingBg, setPickingBg] = useState(false);
+  const [bgPick, setBgPick] = useState<string | null>(null);
+  const [saveBackground] = useState(saveQueue);
   const [addingHole, setAddingHole] = useState(false);
   const [shareLink, setShareLink] = useState<string | null | undefined>(undefined);
   const share = (action?: 'rotate' | 'off') =>
@@ -872,6 +882,18 @@ export function BoardPage() {
       </ProjectsShell>
     );
 
+  const background = bgPick ?? board.background;
+  const pick = (bg: string) => {
+    setBgPick(bg);
+    setError('');
+    saveBackground(async () => {
+      setBoard(await updateBoard(board.id, { background: bg }));
+    }).catch((e) => {
+      setBgPick(null);
+      setError(apiErrorMessage(e, 'Could not change the background.'));
+    });
+  };
+
   const openCard = opened ?? board.columns.flatMap((c) => c.cards).find((c) => c.id === openId) ?? null;
   const triage = board.columns.find((c) => c.kind === 'triage');
   const later = board.columns.find((c) => c.kind === 'not_now');
@@ -997,6 +1019,7 @@ export function BoardPage() {
               label="Board options"
               items={[
                 { label: 'Labels…', onClick: () => setLabels(true) },
+                { label: 'Background…', hidden: board.status !== 'active', onClick: () => setPickingBg(true) },
                 { label: 'Automation…', hidden: board.status !== 'active', onClick: () => setAutomating(true) },
                 {
                   label: 'Add a wormhole…',
@@ -1073,7 +1096,7 @@ export function BoardPage() {
         )}
 
         <div
-          className={`-mx-2 mt-4 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto px-2 pb-4 sm:mx-0 sm:snap-none sm:px-0 ${view === 'table' ? 'hidden' : ''}`}
+          className={`-mx-2 mt-4 flex snap-x snap-mandatory items-start gap-3 overflow-x-auto sm:mx-0 sm:snap-none ${background ? `${backgroundClass(background)} min-h-[calc(100dvh-11rem)] p-3 sm:rounded-xl` : 'px-2 pb-4 sm:px-0'} ${view === 'table' ? 'hidden' : ''}`}
         >
           {triage && <ColumnView {...columnEvents} {...columnProps(triage, '')} />}
           {work.map((column) => (
@@ -1192,6 +1215,10 @@ export function BoardPage() {
               void reload();
             }}
           />
+        )}
+
+        {pickingBg && board.status === 'active' && (
+          <BackgroundPanel value={background ?? ''} onPick={pick} onClose={() => setPickingBg(false)} />
         )}
 
         {labels && (

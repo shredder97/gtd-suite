@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+import { act, createElement, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { createMemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
+import { BoardPage } from './BoardPage';
+import { backgroundClass, saveQueue } from './Background';
+
+function deferred() {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
+describe('saveQueue', () => {
+  it('runs rapid picks one at a time in tap order', async () => {
+    const save = saveQueue();
+    const first = deferred();
+    const started: string[] = [];
+    let stored = '';
+    const red = save(async () => {
+      started.push('red');
+      await first.promise;
+      stored = 'red';
+    });
+    const blue = save(async () => {
+      started.push('blue');
+      stored = 'blue';
+    });
+    await Promise.resolve();
+    expect(started).toEqual(['red']);
+    first.resolve();
+    await Promise.all([red, blue]);
+    expect(started).toEqual(['red', 'blue']);
+    expect(stored).toBe('blue');
+  });
+
+  it('reports only the latest failure and continues saving', async () => {
+    const save = saveQueue();
+    const first = deferred();
+    const earlier = save(() => first.promise);
+    const latest = save(async () => {
+      throw new Error('last failed');
+    });
+    first.reject(new Error('superseded'));
+    await expect(earlier).resolves.toBeUndefined();
+    await expect(latest).rejects.toThrow('last failed');
+    await expect(save(async () => undefined)).resolves.toBeUndefined();
+  });
+
+  it('lets another board save while the first is waiting', async () => {
+    const first = deferred();
+    const pending = saveQueue()(() => first.promise);
+    await expect(saveQueue()(async () => undefined)).resolves.toBeUndefined();
+    first.resolve();
+    await pending;
+  });
+});
+
+it('paints colours and gradients and clears the strip for None', () => {
+  expect(backgroundClass('red')).toBe('bc-c-red bc-bg-fill');
+  expect(backgroundClass('ocean')).toBe('bc-bg-ocean');
+  expect(backgroundClass('')).toBe('');
+  expect(backgroundClass(undefined)).toBe('');
+});
+
+const api = vi.hoisted(() => ({
+  getBoard: vi.fn(),
+  updateBoard: vi.fn(),
+  getProject: async () => null,
+  getRules: async () => [],
+}));
+vi.mock('./api', () => api);
+vi.mock('./ProjectsShell', () => ({
+  ProjectsShell: ({ children }: { children: ReactNode }) => children,
+  usePeople: () => ({ people: [] }),
+}));
+
+it('previews picks, rolls back after closing, and hides the picker on archived boards', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const router = createMemoryRouter([{ path: '/p/:id', Component: BoardPage }], { initialEntries: ['/p/1'] });
+  const board = { id: 1, status: 'active', columns: [], background: 'ocean' };
+  api.getBoard.mockResolvedValueOnce(board).mockResolvedValueOnce({ ...board, id: 2, status: 'archived' });
+  const first = deferred();
+  const last = deferred();
+  api.updateBoard
+    .mockReturnValueOnce(first.promise.then(() => ({ ...board, background: 'red' })))
+    .mockReturnValueOnce(last.promise);
+  const click = (label: string) =>
+    act(async () => {
+      const button = Array.from(host.querySelectorAll('button')).find(
+        (b) => b.ariaLabel === label || b.textContent === label,
+      );
+      expect(button).toBeDefined();
+      button!.click();
+    });
+  try {
+    await act(async () => root.render(createElement(RouterProvider, { router })));
+    await click('Board options');
+    await click('Background…');
+    const choices = host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"] [role="radio"]');
+    expect(choices).toHaveLength(15);
+    expect(choices[0].ariaLabel).toBe('None');
+    expect(
+      Array.from(choices)
+        .filter((b) => b.ariaChecked === 'true')
+        .map((b) => b.ariaLabel),
+    ).toEqual(['ocean']);
+    const strip = host.querySelector('.snap-x');
+    await click('red');
+    expect(strip?.classList.contains('bc-c-red')).toBe(true);
+    expect(api.updateBoard).toHaveBeenCalledWith(1, { background: 'red' });
+    await click('None');
+    await click('Close');
+    await act(async () => first.resolve());
+    expect(api.updateBoard).toHaveBeenLastCalledWith(1, { background: '' });
+    expect(strip?.className).not.toContain('bc-bg-');
+    await act(async () => last.reject(new Error('Save failed')));
+    expect(strip?.classList.contains('bc-c-red')).toBe(true);
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Save failed');
+    expect(api.getBoard).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await router.navigate('/p/2');
+    });
+    await click('Board options');
+    expect(host.querySelector('[role="menu"]')?.textContent).not.toContain('Background…');
+    expect(host.querySelector('.snap-x.bc-bg-ocean')).toBeTruthy();
+  } finally {
+    await act(async () => root.unmount());
+    router.dispose();
+    vi.unstubAllGlobals();
+  }
+});

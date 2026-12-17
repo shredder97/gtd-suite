@@ -171,6 +171,7 @@ class BoardUpdate(BaseModel):
     ends_on: str | None = Field(default=None, max_length=MAX_SHORT_CHARS)
     template: bool | None = None
     folder: str | None = Field(default=None, max_length=MAX_SHORT_CHARS)
+    background: str | None = None
 
 
 class TemplateUse(BaseModel):
