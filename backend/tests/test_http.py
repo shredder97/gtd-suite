@@ -13,6 +13,13 @@ def _routes(app):
     return {(method.upper(), path) for path, ops in app.openapi()["paths"].items() for method in ops}
 
 
+def test_board_transfer_routes(client):
+    assert {
+        ("GET", "/api/app/boards/{board_id}/export"),
+        ("POST", "/api/app/boards/import/trello"),
+    } <= _routes(client.app)
+
+
 def test_there_are_no_delete_routes_but_simple_sites_one(client, new_list):
     # The person deletes a page or link, or clears a page's records, in the browser
     # ; nothing else.
