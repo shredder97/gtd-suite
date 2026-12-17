@@ -21,6 +21,7 @@ const api = vi.hoisted(() => ({
   readSiteData: vi.fn(),
   clearSiteData: vi.fn(),
   listSites: vi.fn(),
+  copySite: vi.fn(),
   createPage: vi.fn(),
   createLink: vi.fn(),
   updateSite: vi.fn(),
@@ -106,6 +107,40 @@ afterEach(async () => {
 });
 
 describe('Sites', () => {
+  it.each(['published', 'unpublished'] as const)('duplicates a %s page and shows its new address', async (status) => {
+    await show({}, [{ ...PAGE, status }]);
+    const copy = { ...PAGE, id: 4, code: 'P2xR8sLm4Q', address: 'https://sites.example/menu-P2xR8sLm4Q', status };
+    api.copySite.mockResolvedValue(copy);
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(api.copySite).toHaveBeenCalledWith(PAGE.id);
+    expect(api.listSites).toHaveBeenCalledTimes(2);
+    const banner = host.querySelector('[role=status]');
+    expect(banner?.textContent).toContain(copy.address);
+    expect(banner?.textContent).toContain(status === 'published' ? 'Published at' : 'Copied, taken down:');
+  });
+
+  it('hides Duplicate for links and pages taken down by the operator', async () => {
+    await show({}, [
+      { ...PAGE, kind: 'link', target: 'https://example.com' },
+      { ...PAGE, id: 5, suspended_at: PAGE.created_at },
+    ]);
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Duplicate')).toBe(false);
+  });
+
+  it('shows a failed duplicate without a success banner or reload', async () => {
+    await show();
+    api.copySite.mockRejectedValue(new Error('cap reached'));
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('cap reached');
+    expect(host.querySelector('[role=status]')).toBeNull();
+    expect(api.listSites).toHaveBeenCalledTimes(1);
+    expect(button('Duplicate').disabled).toBe(false);
+  });
+
   it('shows when an unconfirmed site comes down and links to email confirmation', async () => {
     const now = Date.parse('2026-11-15T12:00:00Z');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);

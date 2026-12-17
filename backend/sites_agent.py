@@ -76,6 +76,7 @@ mcp_server.INSTRUCTIONS["sites"] = (
     "report, a menu, a write-up, a prototype), publish it with site_publish as Markdown or a "
     "whole HTML page, and give them the address from the answer. To change a page, publish "
     "again with its id: the address stays, so update rather than publish a copy. "
+    "Use site_copy when the user wants a second page at a new address. "
     "Making a presentation? Call site_deck_guide first. "
     "Setting up a morning meeting (a daily deck that a different host builds each day)? Call meeting_guide first. "
     "For a folder of files, use site_sync: it uploads only missing hashes and switches the whole manifest. "
@@ -242,6 +243,21 @@ def site_publish(
             )
         },
     )
+
+
+@_tool("Copy a page", read_only=False, app="sites")
+def site_copy(
+    id: _arg(int, "The page's id"),
+    name: _arg(str | None, "Up to 20 lowercase letters, digits and hyphens. Omit to keep the name.") = None,
+    title: _arg(str | None, "A new title. Omit to keep the title.") = None,
+) -> dict:
+    """Copy a page to a new address, keeping its status and lock, without its records or views.
+    Content is copied verbatim. Embedded data URLs and owner keys still refer to the original page."""
+    return {
+        "page": sites.duplicate(
+            _list_id.get(), id, name=name, title=title, source="agent", source_client=_client_name()
+        )
+    }
 
 
 @_tool("Make a short link", read_only=False, app="sites")
@@ -477,6 +493,20 @@ def _sync(ctx, args, body):
     )
 
 
+def _copy(ctx, args, body):
+    agent_cmd._known(body, ("name", "title"))
+    return {
+        "page": sites.duplicate(
+            ctx.list_id,
+            args["id"],
+            name=body.get("name"),
+            title=body.get("title"),
+            source="agent",
+            source_client=ctx.client,
+        )
+    }
+
+
 def _shorten(ctx, args, body):
     agent_cmd._known(body, _LINK_FIELDS)
     return {
@@ -699,6 +729,29 @@ COMMANDS = {
             "response": {"ok": True, "page": _PAGE},
         },
     ),
+    "COPY_SITE": Command(
+        "Copy a page to a new address, keeping its status and lock, without its records or views. "
+        "Content is copied verbatim. Embedded data URLs and owner keys still refer to the original page.",
+        True,
+        _copy,
+        args=_SITE_ID,
+        body="Optional name (up to 20 of a-z, 0-9 and -) and title. Omit either to keep the original.",
+        example={
+            "request": "POST LINK?cmd=COPY_SITE&id=3",
+            "body": {"name": "dinner", "title": "Dinner menu"},
+            "response": {
+                "ok": True,
+                "page": {
+                    **_PAGE,
+                    "id": 4,
+                    "name": "dinner",
+                    "title": "Dinner menu",
+                    "code": "P2xR8sLm4Q",
+                    "address": "https://simplesites.app/dinner-P2xR8sLm4Q",
+                },
+            },
+        },
+    ),
     "SHORTEN": Command(
         "Make a short address that redirects to url. Needs a confirmed email on the account.",
         True,
@@ -762,7 +815,7 @@ def _guide(ctx, row, today) -> dict:
     return {
         "reaches": ["Simple Sites pages and short links"],
         "about": "Simple Sites publishes pages and short links at short addresses: SITES, "
-        "SITE, PUBLISH, SHORTEN, UNPUBLISH and REPUBLISH.",
+        "SITE, PUBLISH, COPY_SITE, SHORTEN, UNPUBLISH and REPUBLISH.",
         "reads": {"sites": f"{ctx.mcp['url']}?cmd=SITES"},
         "limits": {
             "pages_per_list": caps[0],
@@ -783,6 +836,7 @@ def _guide(ctx, row, today) -> dict:
             "fill_template": _FILL_GUIDE,
             "publish": "PUBLISH, then give the user the address from the answer",
             "update_page": "PUBLISH with ?id= and the whole new content: the address stays",
+            "copy_page": "COPY_SITE with ?id= makes a second page at a new address",
             "take_down": "UNPUBLISH; REPUBLISH brings it back. Only the user can delete",
         },
         "rules": [

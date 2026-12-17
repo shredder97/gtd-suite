@@ -66,7 +66,7 @@ backend/
                  counts (count_view in memory, flush_views each minute; shown on a raised level); page data
                  (visitor/owner records, indexed fields, quota counters, read cursors and browser Clear);
                  templates others fill in (finish, fill_template: one transaction, one output per date)
-  sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH and SITE_SYNC commands
+  sites_agent.py Simple Sites on the agent link: site_*/link_create tools, SITES … REPUBLISH, COPY_SITE and SITE_SYNC commands
                  meeting_guide (meeting_kit/: guide.md plus kit/, vendored from the skills repo at SOURCE by
                  scripts/sync-meeting-kit.sh) and meeting_enable_own_address
   plans/         account levels: a hosted account's limits come from its level ("pro" and
