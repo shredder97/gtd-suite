@@ -261,7 +261,7 @@ def test_an_old_database_gains_the_columns_with_the_switch_off(L):
 
 def seen(list_id: int, name: str) -> None:
     """lists.seen_ai, waiting for the mail it may have started on its own thread."""
-    lists.seen_ai(list_id, name)
+    lists.seen_ai(list_id, name, lists.hash_token(lists.get_list(list_id)["agent_token"]))
     for thread in threading.enumerate():
         if thread.name == "new-ai-mail":
             thread.join()
