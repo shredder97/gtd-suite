@@ -418,27 +418,32 @@ def seen_ai(list_id: int, name: str | None, link_hash: str | None) -> None:
     link; such a row skips the hourly wait, and a call whose link was replaced while it ran
     leaves a known tool's record as it is (a new tool is written 'old').
 
-    # simplification: hour-granular like touch, so the page says a day, never a time
+    # simplification: hour-granular like touch, so the page says a day, never a time; `via`
+    # too, so a key and an AI sharing a name (one row) show the credential of the last stamp.
     """
     from backend import signin  # here: signin imports this module
 
     name = common.clean_source_client(name) or ""
     via = "link" if link_hash is not None else "key"
     alert = None
-    try:
-        row = (
-            db.get_db()
-            .execute("SELECT last_seen_at, via FROM ai_tools WHERE list_id = ? AND name = ?", (list_id, name))
-            .fetchone()
-        )
-        now = common.utcnow()
-        stale_before = common.to_iso(now - datetime.timedelta(seconds=_TOUCH_INTERVAL_SECONDS))
+    query = "SELECT last_seen_at, via FROM ai_tools WHERE list_id = ? AND name = ?"
+    now = common.utcnow()
+    stale_before = common.to_iso(now - datetime.timedelta(seconds=_TOUCH_INTERVAL_SECONDS))
+
+    def fresh(row) -> bool:
         # A row on the old link is restamped at once, so its tool turns green on its first call
         # with the new link; any other row waits the hour, whatever credential calls.
-        if row and row["via"] != "old" and row["last_seen_at"] and row["last_seen_at"] >= stale_before:
+        return bool(row and row["via"] != "old" and row["last_seen_at"] and row["last_seen_at"] >= stale_before)
+
+    try:
+        if fresh(db.get_db().execute(query, (list_id, name)).fetchone()):
             return
         at = common.to_iso(now)
         with db.transaction() as conn:
+            # Again under the write lock: a call that raced this one may have stamped it.
+            row = conn.execute(query, (list_id, name)).fetchone()
+            if fresh(row):
+                return
             replaced = (
                 link_hash is not None
                 and conn.execute(
@@ -446,19 +451,16 @@ def seen_ai(list_id: int, name: str | None, link_hash: str | None) -> None:
                 ).fetchone()
                 is None
             )
+            # The link was replaced while the call ran: a known tool keeps its record, and a
+            # new one is written as on the old link (its first-sighting mail still goes).
             if replaced:
-                # The link was replaced while the call ran: a known tool keeps its record, and a
-                # new one is written as on the old link (its first-sighting mail still goes).
                 via = "old"
-                known = (
-                    conn.execute("SELECT 1 FROM ai_tools WHERE list_id = ? AND name = ?", (list_id, name)).fetchone()
-                    is not None
-                )
-            else:
-                known = conn.execute(
+            elif row:
+                conn.execute(
                     "UPDATE ai_tools SET last_seen_at = ?, via = ? WHERE list_id = ? AND name = ?",
                     (at, via, list_id, name),
-                ).rowcount
+                )
+            known = row is not None
             held = conn.execute("SELECT COUNT(*) FROM ai_tools WHERE list_id = ?", (list_id,)).fetchone()[0]
             if not known and held < MAX_AI_TOOLS:
                 conn.execute(

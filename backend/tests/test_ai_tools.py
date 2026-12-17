@@ -95,6 +95,9 @@ def test_migration_matches_key_and_staff_names_once_within_the_account(L, freeze
     key = keys.create(L, "Jobs", "all", "write")
     keys.revoke(L, key["id"])
     keys.create(L, "Staff", kind="link")
+    keys.create(L, "Claude", "all", "write")  # never used: not proof the tool called with it
+    with db.transaction() as conn:
+        conn.execute("UPDATE api_keys SET last_used_at = '2026-11-01' WHERE list_id = ? AND name != 'Claude'", (L,))
     record_link_call(other, "Jobs")
     for name in ("Jobs", "Staff", "Claude"):
         record_link_call(L, name)

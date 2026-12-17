@@ -868,7 +868,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     43. `lists.star_nudge_at`: a plain added column, empty on every existing account.
     44. `brain_tickles` (brain.tickle_record): a new table (in _SCHEMA); nothing here, and no
         question has been asked yet.
-    46. `ai_tools.via`: backfill key and staff link calls by name, approximately. A key
+    46. `ai_tools.via`: backfill key and staff link calls by name (a key that has been used),
+        approximately. A key
         and an AI with the same name share one row on that account.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module
@@ -1149,7 +1150,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 conn.execute("ALTER TABLE ai_tools ADD COLUMN via TEXT NOT NULL DEFAULT 'link'")
                 conn.execute(
                     "UPDATE ai_tools SET via = 'key' WHERE EXISTS "
-                    "(SELECT 1 FROM api_keys WHERE list_id = ai_tools.list_id AND name = ai_tools.name)"
+                    "(SELECT 1 FROM api_keys WHERE list_id = ai_tools.list_id AND name = ai_tools.name "
+                    "AND last_used_at IS NOT NULL)"
                 )
             # After the rebuild: SQLite refuses to drop a table a trigger names.
             for trigger in _rev_triggers():
