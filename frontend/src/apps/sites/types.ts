@@ -75,3 +75,12 @@ export interface SiteRecords {
   next: number | null;
   more: boolean;
 }
+
+/** Daily opens or follows on the list's calendar, oldest first, including days with no views. */
+export interface SiteViews {
+  days: number;
+  ranges: number[];
+  in_range: number;
+  total?: number;
+  by_day: { day: string; views: number }[];
+}

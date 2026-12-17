@@ -48,6 +48,7 @@ export function updateBoard(
     ends_on?: string | null;
     template?: boolean;
     folder?: string;
+    background?: string;
   },
 ): Promise<Board> {
   return send('PUT', `/boards/${id}`, fields);
@@ -230,7 +231,7 @@ export const commentOn = (id: number, body: string) => send<Item>('POST', `/item
 export const boostItem = (id: number, content: string) => send<Boost>('POST', `/items/${id}/boosts`, { content });
 
 export const cardThread = (id: number) =>
-  todoFetch<{ comments: Item[]; subtasks: Item[]; boosts: Boost[] }>(`/cards/${id}/thread`);
+  todoFetch<{ comments: Item[]; subtasks: Item[]; checklists: Item[]; boosts: Boost[] }>(`/cards/${id}/thread`);
 export const commentOnCard = (id: number, body: string) => send<Item>('POST', `/cards/${id}/comments`, { body });
 export const boostCard = (id: number, content: string) => send<Boost>('POST', `/cards/${id}/boosts`, { content });
 export const removeBoost = (id: number) => send<{ id: number }>('POST', `/boosts/${id}/remove`, {});
