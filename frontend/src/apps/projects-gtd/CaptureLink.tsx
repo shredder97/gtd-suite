@@ -16,7 +16,9 @@ export function CaptureLinkPanel({ boardId, onClose }: { boardId: number; onClos
         blurb={
           <>
             Sends a card straight to this project’s <strong>Triage</strong>: the first line is its title, the rest its
-            notes. Anyone holding it can add a card but <strong>never read</strong> the project.
+            notes. Anyone holding it can add a card but <strong>never read</strong> the project. It is your account’s
+            one capture link with this project named on it, so whoever holds it can also add to your inbox and your
+            other projects: keep it for yourself, and share a board’s Share link instead.
           </>
         }
         load={() => getCaptureLink().then(forBoard(boardId))}
