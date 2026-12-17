@@ -5,7 +5,8 @@ import { boardFromUrl } from './CapturePage';
 
 describe('boardFromUrl', () => {
   it('reads a project id', () => {
-    expect(boardFromUrl('?board=42')).toBe(42);
+    expect(boardFromUrl('?board=42')).toBe('42');
+    expect(boardFromUrl('?board=0000000000000001')).toBe('0000000000000001');
   });
 
   it('is the inbox without one, or with anything but a positive id', () => {

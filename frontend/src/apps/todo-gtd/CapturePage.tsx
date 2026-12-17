@@ -55,10 +55,12 @@ function nudgeVirtualKeyboard(): void {
   }
 }
 
-/** The project a project's capture link names (`?board=<id>`), or null for the inbox. */
-export function boardFromUrl(search: string): number | null {
+/** The project a project's capture link names (`?board=<id>`), or null for the inbox. Kept
+ *  as the digits, as the page's manifest keeps them (pages._board_query), and sent that way:
+ *  the server reads a digit string, so no id loses precision as a JavaScript number. */
+export function boardFromUrl(search: string): string | null {
   const board = new URLSearchParams(search).get('board') ?? '';
-  return /^\d{1,15}$/.test(board) && Number(board) > 0 ? Number(board) : null;
+  return /^\d{1,18}$/.test(board) && /[1-9]/.test(board) ? board : null;
 }
 
 function messageFor(status: number, body: unknown): string {
