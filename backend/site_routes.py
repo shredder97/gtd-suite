@@ -9,6 +9,7 @@ person decides); agents can only unpublish.
     POST   /sites                    a new page
     POST   /sites/links              a new short link
     GET    /sites/{id}               one page (with its content) or link
+    POST   /sites/{id}/copy          a copy at a new address
     PUT    /sites/{id}               content, format, title and/or status, all or nothing
     DELETE /sites/{id}               gone for good
     GET    /sites/{id}/views?days=30  daily views for the last 7, 30, 90 or 365 days
@@ -130,6 +131,11 @@ def short_name_check(site_id: int, name: str | None = None, owner: int = Depends
 @router.get("/sites/{site_id}")
 def get_site(site_id: int, owner: int = Depends(active_owner)):
     return _call(sites.get_site, owner, site_id)
+
+
+@router.post("/sites/{site_id}/copy")
+def copy_site(site_id: int, owner: int = Depends(active_owner)):
+    return _call(sites.duplicate, owner, site_id)
 
 
 @router.put("/sites/{site_id}")

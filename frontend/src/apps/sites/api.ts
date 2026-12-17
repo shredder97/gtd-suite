@@ -24,6 +24,10 @@ export function createLink(link: { url: string; name?: string; short_name?: stri
   return send('POST', '/sites/links', link);
 }
 
+export function copySite(id: number): Promise<Site> {
+  return send('POST', `/sites/${id}/copy`);
+}
+
 export function updateSite(
   id: number,
   fields: {
