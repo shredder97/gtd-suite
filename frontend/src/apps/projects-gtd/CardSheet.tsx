@@ -25,7 +25,7 @@ import { REPEATS } from './CalendarPage';
 import { pressRule, type Rule } from './api';
 import { usePeople } from './ProjectsShell';
 import { pastedTodos } from './TodosPage';
-import type { Board, BoardSummary, Boost, Card, Item, Position } from './types';
+import type { Board, BoardSummary, Card, Item, Position } from './types';
 import { Avatar, Boosts, ColorPicker, Comments } from './ui';
 import type { CardFields } from './api';
 
@@ -142,81 +142,84 @@ function CardTools({
   );
 }
 
-const HIDE_KEY = 'bc-hide-checked';
-const hiddenChecked = () => {
-  try {
-    return localStorage.getItem(HIDE_KEY) === '1';
-  } catch {
-    return false;
-  }
-};
-
-/** A card's subtasks (Trello's checklist handling: a progress bar, hide checked items,
- * paste several at once, make one a card of its own), boosts and comments. */
-function CardThread({ card, position, onCardsChanged }: { card: Card; position: number; onCardsChanged: () => void }) {
-  const cardId = card.id,
-    boardId = card.board_id;
-  const [thread, setThread] = useState<{ comments: Item[]; subtasks: Item[]; boosts: Boost[] } | null>(null);
+function Checklist({
+  title,
+  steps,
+  hide,
+  archived,
+  add,
+  complete,
+  toCard,
+  rename,
+  archive,
+}: {
+  title: string;
+  steps: Item[];
+  hide: boolean;
+  archived: boolean;
+  add: (titles: string[]) => Promise<boolean>;
+  complete: (step: Item) => Promise<unknown>;
+  toCard: (step: Item) => Promise<void>;
+  rename?: (title: string) => Promise<boolean>;
+  archive?: () => Promise<boolean>;
+}) {
   const [step, setStep] = useState('');
-  const [hide, setHide] = useState(hiddenChecked);
-  const [error, setError] = useState('');
-  const { me, reload: reloadPeople } = usePeople();
-  const load = () => {
-    cardThread(cardId).then(setThread, () => {});
-  };
-  useEffect(load, [cardId]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!thread) return null;
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(title);
+  const done = steps.filter((s) => s.completed).length;
+  const total = steps.length;
+  const shown = hide ? steps.filter((s) => !s.completed) : steps;
   const addSteps = async (titles: string[]) => {
-    try {
-      for (const title of titles)
-        await createItem(boardId, 'step', { title: title.slice(0, 500) }, { card_id: cardId });
-      setStep('');
-      setError('');
-    } catch (e) {
-      setError(apiErrorMessage(e, 'Not all of them were added.'));
-    }
-    load();
+    if (await add(titles)) setStep('');
   };
-  // Trello's "Convert to card": a card just below this one, with the subtask's people and date;
-  // the subtask is archived. simplification: three writes, not one transaction; a failure
-  // midway leaves both, which shows and is undone by hand.
-  const toCard = async (s: Item) => {
-    try {
-      const made = await createCard(boardId, card.column_id, s.title, position + 1);
-      const ids = (s.assignees ?? []).map((p) => p.id);
-      // In the same section too: below a held card is On Hold.
-      const extra = {
-        ...(s.due_on ? { due_date: s.due_on } : {}),
-        ...(ids.length ? { assignee_ids: ids } : {}),
-        ...(card.on_hold ? { on_hold: true } : {}),
-      };
-      if (Object.keys(extra).length) await updateCard(made.id, extra);
-      await updateItem(s.id, { status: 'archived' });
-      setError('');
-    } catch (e) {
-      setError(apiErrorMessage(e, 'Could not make it a card.'));
-    }
-    load();
-    onCardsChanged();
-  };
-  const toggleHide = () => {
-    setHide(!hide);
-    try {
-      localStorage.setItem(HIDE_KEY, hide ? '0' : '1');
-    } catch {
-      /* fine: a private window remembers nothing */
-    }
-  };
-  const done = thread.subtasks.filter((s) => s.completed).length;
-  const total = thread.subtasks.length;
-  const shown = hide ? thread.subtasks.filter((s) => !s.completed) : thread.subtasks;
   return (
-    <div className="mt-4">
+    <section aria-label={title}>
       <div className="flex items-center gap-2">
-        <p className="text-xs font-semibold text-bc-subtle">Subtasks</p>
-        {done > 0 && (
-          <button type="button" onClick={toggleHide} className="ml-auto text-xs text-bc-blue underline">
-            {hide ? `Show checked items (${done})` : 'Hide checked items'}
+        {editing ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (name.trim()) void rename?.(name.trim()).then((ok) => ok && setEditing(false));
+            }}
+          >
+            <input
+              aria-label="Checklist name"
+              value={name}
+              maxLength={500}
+              onChange={(e) => setName(e.target.value)}
+              className="bc-input"
+            />
+            <button type="submit" className="bc-btn bc-btn-sm" disabled={!name.trim()}>
+              Save
+            </button>
+          </form>
+        ) : (
+          <h3 className="text-xs font-semibold text-bc-subtle">
+            {rename ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setName(title);
+                  setEditing(true);
+                }}
+                aria-label={`Rename ${title}`}
+              >
+                {title}
+              </button>
+            ) : (
+              title
+            )}
+          </h3>
+        )}
+        {archive && (
+          <button
+            type="button"
+            className="ml-auto text-xs text-bc-blue underline"
+            onClick={() => {
+              if (confirm(`Archive "${title}" and its subtasks?`)) void archive();
+            }}
+          >
+            Archive
           </button>
         )}
       </div>
@@ -239,10 +242,10 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
               className="bc-checkbox"
               checked={s.completed}
               aria-label={`Subtask ${s.title}`}
-              onChange={() => void completeItem(s.id, !s.completed).then(load)}
+              onChange={() => void complete(s)}
             />
             <span className={`flex-1 ${s.completed ? 'text-bc-subtle line-through' : ''}`}>{s.title}</span>
-            {card.status !== 'archived' && (
+            {!archived && (
               <button
                 type="button"
                 onClick={() => void toCard(s)}
@@ -255,11 +258,6 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
           </li>
         ))}
       </ul>
-      {error && (
-        <p role="alert" className="text-sm text-bc-unread">
-          {error}
-        </p>
-      )}
       <form
         className="mb-4 mt-1.5 flex gap-2"
         onSubmit={(e) => {
@@ -271,7 +269,7 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
           value={step}
           onChange={(e) => setStep(e.target.value)}
           placeholder="Add a subtask… (paste a list to add several)"
-          aria-label="New subtask"
+          aria-label={rename ? `New subtask in ${title}` : 'New subtask'}
           maxLength={500}
           className="bc-input py-1 text-sm"
           onPaste={(e) => {
@@ -285,6 +283,172 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
           Add
         </button>
       </form>
+    </section>
+  );
+}
+
+const HIDE_KEY = 'bc-hide-checked';
+const hiddenChecked = () => {
+  try {
+    return localStorage.getItem(HIDE_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
+/** A card's subtasks (Trello's checklist handling: a progress bar, hide checked items,
+ * paste several at once, make one a card of its own), boosts and comments. */
+function CardThread({ card, position, onCardsChanged }: { card: Card; position: number; onCardsChanged: () => void }) {
+  const cardId = card.id,
+    boardId = card.board_id;
+  const [thread, setThread] = useState<Awaited<ReturnType<typeof cardThread>> | null>(null);
+  const [addingChecklist, setAddingChecklist] = useState(false);
+  const [checklistName, setChecklistName] = useState('Checklist');
+  const [hide, setHide] = useState(hiddenChecked);
+  const [error, setError] = useState('');
+  const { me, reload: reloadPeople } = usePeople();
+  const load = () => {
+    cardThread(cardId).then(setThread, () => {});
+  };
+  useEffect(load, [cardId]);
+  if (!thread) return null;
+  const fail = (e: unknown) => setError(apiErrorMessage(e, 'That did not work.'));
+  const refreshSteps = () => {
+    load();
+    onCardsChanged();
+  };
+  const complete = (s: Item) => completeItem(s.id, !s.completed).then(refreshSteps, fail);
+  const changeChecklist = async (id: number, fields: { title?: string; status?: 'archived' }) => {
+    try {
+      await updateItem(id, fields);
+      setError('');
+      load();
+      // The board's tile counts subtasks: an archived checklist's leave it.
+      if (fields.status) onCardsChanged();
+      return true;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+  };
+  const addSteps = async (titles: string[], checklistId?: number) => {
+    let added = false;
+    try {
+      for (const title of titles) {
+        await createItem(
+          boardId,
+          'step',
+          { title: title.slice(0, 500) },
+          checklistId ? { parent_id: checklistId } : { card_id: cardId },
+        );
+        added = true;
+      }
+      setError('');
+      return true;
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Not all of them were added.'));
+      return false;
+    } finally {
+      if (added) refreshSteps();
+    }
+  };
+  // Trello's "Convert to card": a card just below this one, with the subtask's people and date;
+  // the subtask is archived. simplification: three writes, not one transaction; a failure
+  // midway leaves both, which shows and is undone by hand.
+  const toCard = async (s: Item) => {
+    try {
+      const made = await createCard(boardId, card.column_id, s.title, position + 1);
+      const ids = (s.assignees ?? []).map((p) => p.id);
+      // In the same section too: below a held card is On Hold.
+      const extra = {
+        ...(s.due_on ? { due_date: s.due_on } : {}),
+        ...(ids.length ? { assignee_ids: ids } : {}),
+        ...(card.on_hold ? { on_hold: true } : {}),
+      };
+      if (Object.keys(extra).length) await updateCard(made.id, extra);
+      await updateItem(s.id, { status: 'archived' });
+      setError('');
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Could not make it a card.'));
+    }
+    refreshSteps();
+  };
+  const toggleHide = () => {
+    setHide(!hide);
+    try {
+      localStorage.setItem(HIDE_KEY, hide ? '0' : '1');
+    } catch {
+      /* fine: a private window remembers nothing */
+    }
+  };
+  const done = thread.subtasks.filter((s) => s.completed).length;
+  return (
+    <div className="mt-4">
+      <div className="flex items-center gap-2">
+        {done > 0 && (
+          <button type="button" onClick={toggleHide} className="ml-auto text-xs text-bc-blue underline">
+            {hide ? `Show checked items (${done})` : 'Hide checked items'}
+          </button>
+        )}
+      </div>
+      <Checklist
+        title="Subtasks"
+        steps={thread.subtasks.filter((s) => s.parent_id == null)}
+        hide={hide}
+        archived={card.status === 'archived'}
+        add={(titles) => addSteps(titles)}
+        complete={complete}
+        toCard={toCard}
+      />
+      {(thread.checklists ?? []).map((list) => (
+        <Checklist
+          key={list.id}
+          title={list.title}
+          steps={thread.subtasks.filter((s) => s.parent_id === list.id)}
+          hide={hide}
+          archived={card.status === 'archived'}
+          add={(titles) => addSteps(titles, list.id)}
+          complete={complete}
+          toCard={toCard}
+          rename={(title) => changeChecklist(list.id, { title })}
+          archive={() => changeChecklist(list.id, { status: 'archived' })}
+        />
+      ))}
+      {addingChecklist ? (
+        <form
+          className="mb-4 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (checklistName.trim())
+              void createItem(boardId, 'checklist', { title: checklistName.trim() }, { card_id: cardId }).then(() => {
+                setAddingChecklist(false);
+                setChecklistName('Checklist');
+                setError('');
+                load();
+              }, fail);
+          }}
+        >
+          <input
+            aria-label="New checklist name"
+            className="bc-input"
+            maxLength={500}
+            value={checklistName}
+            onChange={(e) => setChecklistName(e.target.value)}
+          />
+          <button type="submit" className="bc-btn bc-btn-sm" disabled={!checklistName.trim()}>
+            Create checklist
+          </button>
+        </form>
+      ) : (
+        <button type="button" className="bc-btn bc-btn-sm mb-4" onClick={() => setAddingChecklist(true)}>
+          Add checklist
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-bc-unread">
+          {error}
+        </p>
+      )}
       <Boosts
         boosts={thread.boosts}
         onBoost={(c) => boostCard(cardId, c).then(load)}

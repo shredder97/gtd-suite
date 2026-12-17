@@ -50,8 +50,10 @@ def make_project(
             conn,
             list_id,
             adding=conn.execute(
-                "SELECT COUNT(*) FROM recordings WHERE board_id = ? AND list_id = ? AND status = 'active' "
-                "AND type NOT IN ('comment', 'answer', 'needle', 'hill_update')",
+                "SELECT COUNT(*) FROM recordings r WHERE board_id = ? AND list_id = ? AND status = 'active' "
+                "AND type NOT IN ('comment', 'answer', 'needle', 'hill_update') "
+                # A card's subtask in an archived checklist is not copied (boards._copy_card_in).
+                f"AND (type != 'step' OR card_id IS NULL OR {recordings.LIVE_PARENT})",
                 (tpl["id"], list_id),
             ).fetchone()[0],
         )

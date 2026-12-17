@@ -77,6 +77,7 @@ const TOOL_NAME: Record<Tool, string> = {
 };
 
 const LABEL: Record<Item['type'], string> = {
+  checklist: 'checklist',
   message: 'message',
   todolist: 'to-do list',
   todolist_group: 'group',
@@ -572,6 +573,12 @@ export function ItemPage() {
     getItem(id).then(
       (t) => {
         // A comment or a subtask has no page of its own: show the thing it sits on.
+        // An open checklist lives on its card; an archived one keeps this page, with
+        // its subtasks and Restore (its subtasks come here through their parent).
+        if (t.recording.type === 'checklist' && t.recording.status === 'active' && t.recording.card_id) {
+          navigate(`/p/${t.recording.board_id}/cards?card=${t.recording.card_id}`, { replace: true });
+          return;
+        }
         if (t.recording.type === 'comment' || t.recording.type === 'step') {
           if (t.recording.parent_id)
             navigate(`/i/${t.recording.parent_id}${t.recording.type === 'comment' ? `#comment-${id}` : ''}`, {
@@ -668,6 +675,30 @@ export function ItemPage() {
     load();
   };
   const kids = thread.children ?? [];
+  if (item.type === 'checklist') {
+    return (
+      <ProjectsShell title={item.title}>
+        <Perma>
+          <Crumbs crumbs={crumbs} />
+          {note && <p role="alert">{note}</p>}
+          <p className="mb-4 rounded-lg bg-bc-wash px-4 py-2 text-[15px]">
+            This checklist is {item.status === 'trashed' ? 'in the trash' : 'archived'}.{' '}
+            <button type="button" className="text-bc-blue underline" onClick={() => void quick({ status: 'active' })}>
+              Restore it
+            </button>
+          </p>
+          <h1 className="bc-title">{item.title}</h1>
+          <ul className="mt-4 space-y-1" aria-label="Subtasks">
+            {kids.map((k) => (
+              <li key={k.id} className={`text-[15px] ${k.completed ? 'text-bc-subtle line-through' : ''}`}>
+                {k.title}
+              </li>
+            ))}
+          </ul>
+        </Perma>
+      </ProjectsShell>
+    );
+  }
   const isList = item.type === 'todolist' || item.type === 'todolist_group';
 
   return (
