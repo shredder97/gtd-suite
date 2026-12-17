@@ -36,7 +36,7 @@ from urllib.parse import unquote, urlsplit
 from backend.plans import caps as plan_caps
 from backend.plans import plans
 from backend import apps, common, db, lists, settings, objectstore, storage
-from backend.common import NotFoundError, ValidationError
+from backend.common import ConflictError, NotFoundError, ValidationError
 
 CODE_LENGTH = 10
 FORMATS = ("markdown", "html")
@@ -447,6 +447,7 @@ def update(
     data=None,
     kind: str | None = None,
     short_name=None,
+    body_only: bool = False,
 ) -> dict:
     """The one way a page or link changes, all or nothing: a field left as None
     stays as it is. A link has no content or format, and content is never empty.
@@ -474,6 +475,7 @@ def update(
             data=data,
             kind=kind,
             short_name=short_name,
+            body_only=body_only,
         )
 
 
@@ -493,9 +495,15 @@ def _update_in(
     data=None,
     kind: str | None = None,
     short_name=None,
+    body_only: bool = False,
 ) -> dict:
     """update's change, inside the caller's transaction; ``hashed`` is the new password's hash."""
     row = _row(conn, list_id, site_id, kind)
+    if body_only and content is not None and row["layout"] == "files":
+        raise ConflictError(
+            "This page is now a folder of files. Replacing its content would remove them. "
+            "Nothing was changed. Reload to see the folder."
+        )
     fields: dict = {}
     if short_name == "":
         fields["short_name"] = fields["short_grace_until"] = None
