@@ -156,7 +156,6 @@ def test_browser_guards_errors_and_locked_copy(new_list, monkeypatch):
     sites.update(lid, original["id"], password="open sesame")
     with db.transaction() as conn:
         conn.execute("UPDATE sites SET views = 9 WHERE id = ?", (original["id"],))
-    monkeypatch.setenv("OPEN_SIGNUP", "true")
     url = f"/api/app/sites/{original['id']}/copy"
     for headers, status in [({"X-List": ""}, 409), ({"Sec-Fetch-Site": "cross-site"}, 403)]:
         res = browser.post(url, headers=headers)
@@ -199,3 +198,16 @@ async def test_mcp_and_command_copy_with_overrides(connect, http, acct, lid):
     assert copy["source_client"] == "copy-client"
     assert (await http.post(url, json={"source": "ui"})).status_code == 400
     assert (await http.post(url)).json()["page"]["title"] == "Menu"
+
+
+def test_locked_copy_needs_the_locking_feature(lid):
+    original = sites.publish(lid, "# Private")
+    with db.transaction() as conn:  # locked while the account could lock pages
+        conn.execute(
+            "UPDATE sites SET password_hash = ? WHERE id = ?", (sites._hash_password("open sesame"), original["id"])
+        )
+    assert not sites._shows_views(db.get_db(), lid)  # and now it cannot
+    with pytest.raises(ValidationError):
+        sites.duplicate(lid, original["id"])
+    assert len(sites.list_sites(lid)) == 1
+    assert sites.get_site(lid, original["id"])["locked"]

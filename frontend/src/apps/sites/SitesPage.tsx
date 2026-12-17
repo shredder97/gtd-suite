@@ -927,6 +927,11 @@ export function SitesPage() {
     setMade(site);
     load();
   };
+  // A row's action failed: a "made" note from an earlier action is no longer what just happened.
+  const onRowError = (message: string) => {
+    setError(message);
+    if (message) setMade(null);
+  };
   // A row changed: the "made" note may now point at something taken down or deleted.
   const onChanged = () => {
     setMade(null);
@@ -979,7 +984,7 @@ export function SitesPage() {
               maxBytes={caps?.page_bytes}
               onMade={onMade}
               onChanged={onChanged}
-              onError={setError}
+              onError={onRowError}
             />
           ))}
         </ul>

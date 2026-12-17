@@ -129,6 +129,21 @@ describe('Sites', () => {
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Duplicate')).toBe(false);
   });
 
+  it('clears an earlier copy banner when the next duplicate fails', async () => {
+    await show();
+    api.copySite.mockResolvedValueOnce({ ...PAGE, id: 4, address: 'https://sites.example/menu-P2xR8sLm4Q' });
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(host.querySelector('[role=status]')).not.toBeNull();
+    api.copySite.mockRejectedValueOnce(new Error('cap reached'));
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('cap reached');
+    expect(host.querySelector('[role=status]')).toBeNull();
+  });
+
   it('shows a failed duplicate without a success banner or reload', async () => {
     await show();
     api.copySite.mockRejectedValue(new Error('cap reached'));

@@ -667,6 +667,8 @@ def duplicate(
         if row["suspended_at"] is not None:
             raise ValidationError("A page taken down by the operator cannot be copied.")
         _check_cap(conn, list_id, "page")
+        if row["password_hash"]:  # a copy is a new locked page: the same gate as locking one
+            _may_lock(conn, list_id, row)
         if row["layout"] == "files":
             _sync_ready_in(conn, list_id, row["size"])
             manifest = file_manifest(conn, list_id, site_id)
