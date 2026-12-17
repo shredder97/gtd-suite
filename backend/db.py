@@ -185,6 +185,17 @@ CREATE TABLE IF NOT EXISTS sites (
 );
 CREATE INDEX IF NOT EXISTS idx_sites_list ON sites(list_id, kind);
 
+-- One row per page or link for each day with views on the list's calendar.
+CREATE TABLE IF NOT EXISTS site_views (
+    site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+    list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+    day     TEXT NOT NULL,  -- YYYY-MM-DD
+    views   INTEGER NOT NULL,
+    PRIMARY KEY (site_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_site_views_list ON site_views(list_id);
+CREATE INDEX IF NOT EXISTS idx_site_views_day ON site_views(day);
+
 CREATE TABLE IF NOT EXISTS site_blobs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     list_id INTEGER NOT NULL REFERENCES lists(id),
@@ -868,6 +879,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
     43. `lists.star_nudge_at`: a plain added column, empty on every existing account.
     44. `brain_tickles` (brain.tickle_record): a new table (in _SCHEMA); nothing here, and no
         question has been asked yet.
+    48. Sites views by day: `site_views` is a new table (in _SCHEMA); nothing here.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module
 

@@ -100,6 +100,7 @@ def _maintain_sites() -> None:
     try:
         sites.expire_sites()
         sites.short_name_grace()
+        sites.prune_view_days()
     except Exception:
         logger.exception("Sites expiry and short-name maintenance failed; the next daily run tries again")
 

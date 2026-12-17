@@ -1283,11 +1283,66 @@ def flush_views() -> int:
             conn.executemany(
                 "UPDATE sites SET views = views + ? WHERE id = ?", [(n, site_id) for site_id, n in pending.items()]
             )
+            _add_days_in(conn, pending)
     except Exception:
         with _views_lock:
             _views.update(pending)
         raise
     return sum(pending.values())
+
+
+VIEW_RANGES = (7, 30, 90, 365)
+
+
+def _add_days_in(conn, pending: dict[int, int]) -> None:
+    """Add each site's minute of views to the day on its list's calendar."""
+    # simplification: counting at flush time can shift up to a minute of views past
+    # local midnight. Key the in-memory counter by day too for finer precision.
+    today: dict[str, str] = {}
+    for site_id, n in pending.items():
+        row = conn.execute(
+            "SELECT s.list_id, l.tz FROM sites s JOIN lists l ON l.id = s.list_id WHERE s.id = ?", (site_id,)
+        ).fetchone()
+        if row is None:  # deleted since the view
+            continue
+        tz = row["tz"]
+        if tz not in today:
+            today[tz] = common.business_today(tz).isoformat()
+        conn.execute(
+            "INSERT INTO site_views (site_id, list_id, day, views) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(site_id, day) DO UPDATE SET views = views + excluded.views",
+            (site_id, row["list_id"], today[tz], n),
+        )
+
+
+def views_by_day(list_id: int, site_id, days: int = 30) -> dict:
+    """Daily opens or follows, oldest first through today on the list's calendar."""
+    if days not in VIEW_RANGES:
+        raise ValidationError(f"days is one of {', '.join(map(str, VIEW_RANGES))}.")
+    conn = db.get_db()
+    _row(conn, list_id, site_id)
+    ranges = list(VIEW_RANGES if _shows_views(conn, list_id) else VIEW_RANGES[:-1])
+    if days not in ranges:
+        raise ValidationError(plans.views_year_refusal())
+    tz = conn.execute("SELECT tz FROM lists WHERE id = ?", (list_id,)).fetchone()["tz"]
+    today = common.business_today(tz)
+    start = today - timedelta(days=days - 1)
+    counts = dict(
+        conn.execute(
+            "SELECT day, views FROM site_views WHERE site_id = ? AND day BETWEEN ? AND ?",
+            (site_id, start.isoformat(), today.isoformat()),
+        )
+    )
+    dates = ((start + timedelta(days=i)).isoformat() for i in range(days))
+    by_day = [{"day": d, "views": counts.get(d, 0)} for d in dates]
+    return {"days": days, "ranges": ranges, "in_range": sum(counts.values()), "by_day": by_day}
+
+
+def prune_view_days() -> int:
+    """Drop derived counts older than 400 days, leaving all-time totals intact."""
+    cutoff = common.utcnow().date() - timedelta(days=400)
+    with db.transaction() as conn:
+        return conn.execute("DELETE FROM site_views WHERE day < ?", (cutoff.isoformat(),)).rowcount
 
 
 def _servable_sql(prefix: str = "") -> tuple[str, list]:

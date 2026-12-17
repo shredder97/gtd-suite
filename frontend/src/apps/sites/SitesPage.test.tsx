@@ -19,6 +19,7 @@ const todoApi = vi.hoisted(() => ({
 vi.mock('../todo-gtd/api', () => todoApi);
 const api = vi.hoisted(() => ({
   readSiteData: vi.fn(),
+  readSiteViews: vi.fn(),
   clearSiteData: vi.fn(),
   listSites: vi.fn(),
   createPage: vi.fn(),
@@ -106,6 +107,44 @@ afterEach(async () => {
 });
 
 describe('Sites', () => {
+  it('loads daily views on demand and offers only the returned ranges', async () => {
+    await show();
+    expect(api.readSiteViews).not.toHaveBeenCalled();
+    const month = Array.from({ length: 30 }, (_, i) => ({
+      day: `2026-10-${String(i + 1).padStart(2, '0')}`,
+      views: i === 29 ? 2 : 0,
+    }));
+    const ranges = [7, 30, 90];
+    api.readSiteViews.mockResolvedValue({ days: 30, ranges, in_range: 2, by_day: month });
+    await act(async () => button('Views by day').click());
+    expect(api.readSiteViews).toHaveBeenCalledWith(PAGE.id, 30);
+    expect(host.textContent).toContain('2 views in the last 30 days');
+    expect(host.textContent).not.toContain('all time');
+    expect(host.textContent).not.toContain('A year');
+    expect(button('90 days').getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('[title="2026-10-30: 2 views"]')).not.toBeNull();
+    expect(host.querySelectorAll('table.sr-only tbody tr')).toHaveLength(30);
+    api.readSiteViews.mockResolvedValue({ days: 7, ranges, in_range: 2, by_day: month.slice(23) });
+    await act(async () => button('7 days').click());
+    expect(api.readSiteViews).toHaveBeenLastCalledWith(PAGE.id, 7);
+    expect(host.textContent).toContain('in the last 7 days');
+    await act(async () => button('Views by day').click());
+    expect(host.textContent).not.toContain('in the last 7 days');
+  });
+
+  it('shows the year and all-time count for a link when offered', async () => {
+    const link: Site = { ...PAGE, id: 4, kind: 'link', target: 'https://example.com', views: 3 };
+    await show({}, [link], { pages: 5, links: 5 });
+    const ranges = [7, 30, 90, 365];
+    api.readSiteViews.mockResolvedValue({ days: 30, ranges, in_range: 1, by_day: [] });
+    await act(async () => button('Views by day').click());
+    expect(host.textContent).toContain('1 view in the last 30 days · 3 views all time');
+    api.readSiteViews.mockResolvedValue({ days: 365, ranges, in_range: 3, by_day: [] });
+    await act(async () => button('A year').click());
+    expect(api.readSiteViews).toHaveBeenLastCalledWith(link.id, 365);
+    expect(host.textContent).toContain('3 views in the last year · 3 views all time');
+  });
+
   it('shows when an unconfirmed site comes down and links to email confirmation', async () => {
     const now = Date.parse('2026-11-15T12:00:00Z');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
