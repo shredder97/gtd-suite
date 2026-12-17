@@ -49,6 +49,7 @@ export function BackgroundPanel({
         aria-label="Background"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          e.stopPropagation(); // the page's and the shell's shortcuts stay off while it is open
           if (e.key === 'Escape') onClose();
         }}
         className="w-full rounded-t-2xl bg-bc-canvas p-5 text-bc-ink shadow-xl sm:max-w-md sm:rounded-2xl"

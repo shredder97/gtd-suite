@@ -107,6 +107,11 @@ it('previews picks, rolls back after closing, and hides the picker on archived b
     expect(choices).toHaveLength(15);
     expect(choices[0].ariaLabel).toBe('None');
     expect(document.activeElement?.ariaLabel).toBe('ocean'); // focus is in the picker
+    const shortcut = vi.fn();
+    document.addEventListener('keydown', shortcut);
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+    document.removeEventListener('keydown', shortcut);
+    expect(shortcut).not.toHaveBeenCalled(); // no page or shell shortcut fires from the picker
     expect(
       Array.from(choices)
         .filter((b) => b.ariaChecked === 'true')
