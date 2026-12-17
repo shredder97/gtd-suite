@@ -96,6 +96,7 @@ def everything(list_id: int, kind: str, *, before: str | None = None, subtasks: 
     cursor = " AND r.created_at < ?" if before else ""
     rows = conn.execute(
         f"{recordings._SELECT} WHERE r.list_id = ? AND r.type IN ({marks}) AND r.status = 'active' "
+        f"AND (r.type != 'step' OR r.card_id IS NULL OR {recordings.LIVE_PARENT}) "
         f"AND b.status = 'active' AND b.template = 0{cursor} ORDER BY r.created_at DESC, r.id DESC LIMIT ?",
         (list_id, *types, *([before] if before else []), PAGE + 1),
     ).fetchall()

@@ -392,8 +392,8 @@ def _shape_cards(conn, list_id: int, rows) -> list[dict]:
     }
     counts: dict[int, dict] = {i: {"steps_count": 0, "steps_done": 0, "comments_count": 0} for i in ids}
     for r in conn.execute(
-        f"SELECT card_id, type, completed_at IS NOT NULL AS done, COUNT(*) AS n FROM recordings "
-        f"WHERE list_id = ? AND card_id IN ({marks}) AND status = 'active' "
+        f"SELECT card_id, type, completed_at IS NOT NULL AS done, COUNT(*) AS n FROM recordings r "
+        f"WHERE list_id = ? AND card_id IN ({marks}) AND status = 'active' AND {recordings.LIVE_PARENT} "
         "GROUP BY card_id, type, done",
         (list_id, *ids),
     ):
@@ -809,9 +809,10 @@ def get_card(list_id: int, card_id: int, *, thread: bool = False) -> dict:
     card = _shape_cards(conn, list_id, [row])[0]
     if thread:
         card["subtasks"] = [
-            {k: s[k] for k in ("id", "title", "completed", "due_on", "assignees")}
+            {**{k: s[k] for k in ("id", "title", "completed", "due_on", "assignees")}, "checklist_id": s["parent_id"]}
             for s in recordings.card_steps(list_id, card_id)
         ]
+        card["checklists"] = [{k: c[k] for k in ("id", "title")} for c in recordings.card_checklists(list_id, card_id)]
         card["comments"] = [
             {k: c[k] for k in ("id", "body", "creator", "created_at")}
             for c in recordings.comments(list_id, card_id=card_id)
@@ -1218,6 +1219,12 @@ def assigned_cards(list_id: int, person_id: int | None = None) -> list[dict]:
 # ── Copies, templates and repeats ─────────────────────────────────────────────
 
 
+_COPY_RECORDINGS = (
+    "r.card_id = ? AND r.list_id = ? AND r.type IN ('step', 'checklist') "
+    f"AND r.status = 'active' AND {recordings.LIVE_PARENT}"
+)
+
+
 def _copy_card_in(
     conn,
     list_id: int,
@@ -1278,19 +1285,22 @@ def _copy_card_in(
         f"INSERT INTO cards ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", tuple(row.values())
     ).lastrowid
     _renumber(conn, "cards", ids + [new_id])
+    # Checklists sort before steps, so each parent is mapped before its children.
+    checklist_ids = {}
     for step in conn.execute(
-        "SELECT * FROM recordings WHERE card_id = ? AND list_id = ? AND type = 'step' "
-        "AND status = 'active' ORDER BY position, id",
+        f"SELECT * FROM recordings r WHERE {_COPY_RECORDINGS} ORDER BY type, position, id",
         (card["id"], list_id),
     ).fetchall():
-        conn.execute(
-            "INSERT INTO recordings (list_id, board_id, card_id, type, title, status, position, due_on, "
+        copied_id = conn.execute(
+            "INSERT INTO recordings (list_id, board_id, card_id, parent_id, type, title, status, position, due_on, "
             "assignee_ids, data, creator_id, source, source_client, created_at, updated_at) "
-            "VALUES (?, ?, ?, 'step', ?, 'active', ?, ?, ?, '{}', ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, '{}', ?, ?, ?, ?, ?)",
             (
                 list_id,
                 board_id,
                 new_id,
+                checklist_ids.get(step["parent_id"]),
+                step["type"],
                 step["title"],
                 step["position"],
                 moved(step["due_on"]),
@@ -1301,7 +1311,9 @@ def _copy_card_in(
                 now,
                 now,
             ),
-        )
+        ).lastrowid
+        if step["type"] == "checklist":
+            checklist_ids[step["id"]] = copied_id
     return new_id
 
 
@@ -1319,7 +1331,7 @@ def _repeat_in(conn, list_id: int, card: dict, was: dict | None, source: str, cl
         conn,
         list_id,
         adding=conn.execute(
-            "SELECT COUNT(*) FROM recordings WHERE card_id = ? AND list_id = ? AND type = 'step' AND status = 'active'",
+            f"SELECT COUNT(*) FROM recordings r WHERE {_COPY_RECORDINGS}",
             (card["id"], list_id),
         ).fetchone()[0],
     )
@@ -1387,7 +1399,7 @@ def copy_card(
             conn,
             list_id,
             adding=conn.execute(
-                "SELECT COUNT(*) FROM recordings WHERE card_id = ? AND list_id = ? AND type = 'step' AND status = 'active'",
+                f"SELECT COUNT(*) FROM recordings r WHERE {_COPY_RECORDINGS}",
                 (card_id, list_id),
             ).fetchone()[0],
         )

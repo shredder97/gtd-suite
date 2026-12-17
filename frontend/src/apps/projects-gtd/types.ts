@@ -128,6 +128,7 @@ export type ItemType =
   | 'todolist'
   | 'todolist_group'
   | 'todo'
+  | 'checklist'
   | 'step'
   | 'comment'
   | 'vault'
