@@ -29,7 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.routing import APIRoute
 
-from backend import agent_cmd, sites, db, settings, objectstore, ratelimit
+from backend import agent_cmd, common, sites, db, settings, objectstore, ratelimit
 from backend.models import AppSwitch, SiteCreate, SiteLinkCreate, SiteUpdate
 from backend.router import _NO_STORE, _call, active_owner
 
@@ -117,7 +117,9 @@ def own_host(body: AppSwitch, owner: int = Depends(active_owner)):
         if (
             not body.on
             and conn.execute(
-                "SELECT 1 FROM sites WHERE list_id = ? AND layout = 'files' AND status = 'published' LIMIT 1", (owner,)
+                "SELECT 1 FROM sites WHERE list_id = ? AND layout = 'files' AND status = 'published' "
+                "AND (owner_expires_at IS NULL OR owner_expires_at > ?) LIMIT 1",
+                (owner, common.now_iso()),
             ).fetchone()
         ):
             return JSONResponse(

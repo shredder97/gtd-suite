@@ -273,7 +273,8 @@ the call budget charged; every other request goes to FastMCP untouched.
   A site's zip downloads through a one-use, one-minute ticket from `POST /api/app/sites/{id}/zip-link`
   (`GET /api/zip/<ticket>`, in logscrub's token paths; a miss is a wrong link, never 401).
   Agents only unpublish pages and never delete records.
-  Simple Sites also deletes a whole unconfirmed site after it has been expired for 30 days.
+  Simple Sites also deletes a whole unconfirmed site after it has been expired for 30 days,
+  never one whose owner set an expiry (`owner_expires_at`).
   The daily deletion rechecks expiry and the unconfirmed
   email inside the same transaction; blobs are left for GC.
   Common Brain's Forget is the other: `POST /api/app/brain/…/forget`

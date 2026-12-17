@@ -15,7 +15,8 @@ nothing an agent reaches deletes.
 
 An owner expiry (owner_expires_at) stops serving immediately and expire_due marks
 the site unpublished each minute. Only the separate unconfirmed lifetime (expires_at)
-can lead to deletion by expire_sites. The earlier deadline controls public access.
+can lead to deletion by expire_sites, and never for a site whose owner set an expiry:
+that one is kept, unpublished. The earlier deadline controls public access.
 
 Pages use their own origin when SITES_CONTENT_DOMAIN is enabled for the account.
 Otherwise pages.py serves them sandboxed on the app or short host. Existing data
@@ -737,16 +738,21 @@ def delete_site(list_id: int, site_id: int) -> None:
 
 
 def expire_sites() -> int:
-    """Delete whole sites 30 days after expiry, unless confirmation kept them meanwhile."""
+    """Delete whole sites 30 days after expiry, unless confirmation kept them meanwhile.
+    A site with an owner expiry is never deleted: its owner chose to keep it."""
     if not settings.open_signup():
         return 0
     cutoff = common.to_iso(common.utcnow() - timedelta(days=30))
-    candidates = db.get_db().execute("SELECT id, list_id FROM sites WHERE expires_at < ?", (cutoff,)).fetchall()
+    candidates = (
+        db.get_db()
+        .execute("SELECT id, list_id FROM sites WHERE expires_at < ? AND owner_expires_at IS NULL", (cutoff,))
+        .fetchall()
+    )
     deleted = 0
     for site in candidates:
         with db.transaction() as conn:
             if conn.execute(
-                "SELECT 1 FROM sites WHERE id = ? AND list_id = ? AND expires_at < ? "
+                "SELECT 1 FROM sites WHERE id = ? AND list_id = ? AND expires_at < ? AND owner_expires_at IS NULL "
                 "AND list_id IN (SELECT id FROM lists WHERE email_verified_at IS NULL)",
                 (site["id"], site["list_id"], cutoff),
             ).fetchone():

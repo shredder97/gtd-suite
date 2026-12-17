@@ -191,16 +191,43 @@ def test_short_name_change_keeps_timestamp_and_expiry(account, freeze, monkeypat
     assert sites.lookup_short("lunch") is None
 
 
-def test_only_trial_expiry_can_trigger_deletion(L, freeze):
+def test_sweep_never_deletes_a_page_with_an_owner_expiry(L, freeze):
     freeze(START)
     page = sites.publish(L, "hello", expires="1h")
     assert page["expires_at"] == WEEK
+    with db.transaction() as conn:  # a second page past the unconfirmed cap of one
+        conn.execute(
+            "INSERT INTO sites (list_id, kind, code, body, status, expires_at, created_at, updated_at) "
+            "SELECT list_id, kind, 'plain1', body, status, expires_at, created_at, updated_at FROM sites WHERE id = ?",
+            (page["id"],),
+        )
+    plain = db.get_db().execute("SELECT id FROM sites WHERE code = 'plain1'").fetchone()
     freeze("2026-12-15T12:00:00Z")
     assert sites.expire_due() == 1
     assert sites.expire_sites() == 0
-    assert sites.get_site(L, page["id"])["owner_expires_at"] == HOUR
     freeze("2026-12-19T12:00:00Z")
     assert sites.expire_sites() == 1
+    with pytest.raises(NotFoundError):
+        sites.get_site(L, plain["id"])
+    kept = sites.get_site(L, page["id"])
+    assert kept["status"] == "unpublished" and kept["owner_expires_at"] == HOUR
+    assert kept["content"] == "hello"
+
+
+def test_an_expired_folder_site_does_not_block_turning_own_addresses_off(client, monkeypatch, freeze):
+    monkeypatch.setenv("SITES_BASE_URL", "http://testserver")
+    freeze(START)
+    client.post("/api/lists", json={})
+    lid = client.get("/api/app/session").json()["list_id"]
+    client.headers["X-List"] = str(lid)
+    page = sites.publish(lid, "Folder", expires="1h")
+    with db.transaction() as conn:
+        conn.execute("UPDATE sites SET layout = 'files' WHERE id = ?", (page["id"],))
+    assert client.put("/api/app/sites/own-host", json={"on": False}).status_code == 409
+    freeze(HOUR)
+    stored = db.get_db().execute("SELECT status FROM sites WHERE id = ?", (page["id"],)).fetchone()
+    assert stored["status"] == "published"  # before the minute tick
+    assert client.put("/api/app/sites/own-host", json={"on": False}).status_code == 200
 
 
 def test_confirmation_removes_only_trial_deadline(L, freeze):
