@@ -35,6 +35,7 @@ import {
 } from './api';
 import type { CardTemplate } from './api';
 import { AutomationPanel } from './Automation';
+import { CaptureLinkPanel } from './CaptureLink';
 import { CardTableView } from './CardTableView';
 import { dropIndex, moveLocal } from './boardOps';
 import { CardSheet } from './CardSheet';
@@ -675,6 +676,7 @@ export function BoardPage() {
   const [archived, setArchived] = useState<Card[] | null>(null);
   const [labels, setLabels] = useState(false);
   const [addingHole, setAddingHole] = useState(false);
+  const [capturing, setCapturing] = useState(false); // the project's capture link
   const [shareLink, setShareLink] = useState<string | null | undefined>(undefined);
   const share = (action?: 'rotate' | 'off') =>
     void boardLink(boardId, action).then(
@@ -998,6 +1000,7 @@ export function BoardPage() {
               items={[
                 { label: 'Labels…', onClick: () => setLabels(true) },
                 { label: 'Automation…', hidden: board.status !== 'active', onClick: () => setAutomating(true) },
+                { label: 'Capture link…', hidden: board.status !== 'active', onClick: () => setCapturing(true) },
                 {
                   label: 'Add a wormhole…',
                   hidden: board.status !== 'active' || (board.wormholes?.length ?? 0) >= 4,
@@ -1193,6 +1196,8 @@ export function BoardPage() {
             }}
           />
         )}
+
+        {capturing && <CaptureLinkPanel key={board.id} boardId={board.id} onClose={() => setCapturing(false)} />}
 
         {labels && (
           <LabelsEditor
