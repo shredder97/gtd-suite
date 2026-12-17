@@ -9,7 +9,8 @@ person decides); agents can only unpublish.
     POST   /sites                    a new page
     POST   /sites/links              a new short link
     GET    /sites/{id}               one page (with its content) or link
-    PUT    /sites/{id}               content, format, title and/or status, all or nothing
+    POST   /sites/{id}/copy          a copy at a new address
+    PUT    /sites/{id}               content, format, title, status and/or expiry, all or nothing
     DELETE /sites/{id}               gone for good
     GET    /sites/{id}/data           records newest first, before cursor
     DELETE /sites/{id}/data           clear records (the browser only)
@@ -29,7 +30,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.routing import APIRoute
 
-from backend import agent_cmd, sites, db, settings, objectstore, ratelimit
+from backend import agent_cmd, common, sites, db, settings, objectstore, ratelimit
 from backend.models import AppSwitch, SiteCreate, SiteLinkCreate, SiteUpdate
 from backend.router import _NO_STORE, _call, active_owner
 
@@ -84,7 +85,15 @@ def list_sites(
 @router.post("/sites")
 def create_page(body: SiteCreate, owner: int = Depends(active_owner)):
     return _call(
-        sites.publish, owner, body.content, body.format, body.title, body.name, note=body.note, folder=body.folder
+        sites.publish,
+        owner,
+        body.content,
+        body.format,
+        body.title,
+        body.name,
+        note=body.note,
+        folder=body.folder,
+        expires=body.expires,
     )
 
 
@@ -99,6 +108,7 @@ def create_link(body: SiteLinkCreate, owner: int = Depends(active_owner)):
         short_name=body.short_name,
         note=body.note,
         folder=body.folder,
+        expires=body.expires,
     )
 
 
@@ -108,7 +118,9 @@ def own_host(body: AppSwitch, owner: int = Depends(active_owner)):
         if (
             not body.on
             and conn.execute(
-                "SELECT 1 FROM sites WHERE list_id = ? AND layout = 'files' AND status = 'published' LIMIT 1", (owner,)
+                "SELECT 1 FROM sites WHERE list_id = ? AND layout = 'files' AND status = 'published' "
+                "AND (owner_expires_at IS NULL OR owner_expires_at > ?) LIMIT 1",
+                (owner, common.now_iso()),
             ).fetchone()
         ):
             return JSONResponse(
@@ -131,6 +143,11 @@ def get_site(site_id: int, owner: int = Depends(active_owner)):
     return _call(sites.get_site, owner, site_id)
 
 
+@router.post("/sites/{site_id}/copy")
+def copy_site(site_id: int, owner: int = Depends(active_owner)):
+    return _call(sites.duplicate, owner, site_id)
+
+
 @router.put("/sites/{site_id}")
 def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owner)):
     try:
@@ -146,6 +163,7 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
             password=body.password,
             note=body.note,
             folder=body.folder,
+            expires=body.expires,
             data=body.data,
             short_name=body.short_name,
         )

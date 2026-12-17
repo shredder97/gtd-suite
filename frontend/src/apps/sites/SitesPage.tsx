@@ -10,7 +10,16 @@ import { apiErrorMessage } from '../../core/api/client';
 import { CopyButton } from '../todo-gtd/components/CopyButton';
 import { ExtensionCard } from '../../plans/offers';
 import { useSession } from '../todo-gtd/session';
-import { checkShortName, createLink, createPage, deleteSite, downloadZip, listSites, updateSite } from './api';
+import {
+  checkShortName,
+  copySite,
+  createLink,
+  createPage,
+  deleteSite,
+  downloadZip,
+  listSites,
+  updateSite,
+} from './api';
 import { SitesData } from './SitesData';
 import { SitesShell } from './SitesShell';
 import type { Site, SiteCaps } from './types';
@@ -221,35 +230,44 @@ function SuperShortPanel({
 }
 
 function Row({
+  now,
   site,
   shortUsed,
   shortCap,
   maxBytes = SITE_MAX_BYTES,
+  onMade,
   onChanged,
   onError,
 }: {
+  now: number;
   site: Site;
   shortUsed: number;
   shortCap?: number;
   maxBytes?: number;
+  onMade: (site: Site) => void;
   onChanged: () => void;
   onError: (message: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [now] = useState(Date.now);
-  const live = site.status === 'published';
+  const expiry = site.owner_expires_at;
+  const expired = !!expiry && Date.parse(expiry) <= now;
+  const live = site.status === 'published' && !expired;
+  const when = expiry ? new Date(expiry).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
   // The account may add locks; taking a lock off is always allowed.
   const session = useSession().session;
   const canLock = site.kind === 'page' && mayLockPage(session);
 
   /** True when the action went through. */
-  const run = async (action: () => Promise<unknown>, failed: string): Promise<boolean> => {
+  const run = async <T,>(
+    action: () => Promise<T>,
+    failed: string,
+    onSuccess: (result: T) => void = onChanged,
+  ): Promise<boolean> => {
     setBusy(true);
     onError('');
     let ok = false;
     try {
-      await action();
-      onChanged();
+      onSuccess(await action());
       ok = true;
     } catch (e) {
       onError(apiErrorMessage(e, failed));
@@ -316,12 +334,19 @@ function Row({
       <div className="flex flex-wrap items-baseline gap-2">
         <span className="font-heading font-bold text-charcoal">{site.title || 'Untitled'}</span>
         <span className="text-xs text-muted">
-          {site.suspended_at ? 'Taken down by the operator' : live ? 'Live' : 'Taken down'}
+          {site.suspended_at
+            ? 'Taken down by the operator'
+            : live
+              ? 'Live'
+              : expired
+                ? `Expired ${when}`
+                : 'Taken down'}
           {site.kind === 'page' && ` · ${sizeLabel(site.size ?? site.bytes ?? 0)}`}
           {site.layout === 'files' && ` · ${site.file_count} files`}
           {` · ${site.updated_at.slice(0, 10)}`}
           {showsViews(site) && ` · ${site.views} ${site.views === 1 ? 'view' : 'views'}`}
           {site.locked && ' · 🔒 Password'}
+          {live && expiry && ` · Expires ${when}`}
         </span>
         {site.folder && (
           <span className="rounded-full bg-sand px-2 py-0.5 text-xs text-charcoal">📁 {site.folder}</span>
@@ -408,6 +433,29 @@ function Row({
         >
           {live ? 'Take down' : 'Put back up'}
         </button>
+        {live && (
+          <select
+            aria-label="Expiry"
+            disabled={busy}
+            value=""
+            className={smallBtn}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (value)
+                void run(
+                  () => updateSite(site.id, { expires: value === 'never' ? '' : value }),
+                  'Could not set the expiry. Try again.',
+                );
+            }}
+          >
+            <option value="">{expiry ? 'Change expiry…' : 'Expires…'}</option>
+            {expiry && <option value="never">Never</option>}
+            <option value="1h">In 1 hour</option>
+            <option value="1d">In 1 day</option>
+            <option value="7d">In 7 days</option>
+            <option value="30d">In 30 days</option>
+          </select>
+        )}
         {canReplace && !replacing && (
           <button type="button" disabled={busy} className={smallBtn} onClick={() => setReplacing(true)}>
             Replace content
@@ -456,6 +504,16 @@ function Row({
         {!editing && (
           <button type="button" disabled={busy} className={smallBtn} onClick={startEditing}>
             Note &amp; folder
+          </button>
+        )}
+        {site.kind === 'page' && !site.suspended_at && (
+          <button
+            type="button"
+            disabled={busy}
+            className={smallBtn}
+            onClick={() => void run(() => copySite(site.id), 'Could not duplicate it — try again.', onMade)}
+          >
+            Duplicate
           </button>
         )}
         <button type="button" disabled={busy} className={smallBtn} onClick={remove}>
@@ -872,6 +930,11 @@ function NewLink({ cap, onMade }: { cap: number | undefined; onMade: (site: Site
 }
 
 export function SitesPage() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const sessionCaps = useSession().session?.caps;
   const [sites, setSites] = useState<Site[] | null>(null);
   const [caps, setCaps] = useState<SiteCaps | null>(null);
@@ -902,6 +965,12 @@ export function SitesPage() {
   const onMade = (site: Site) => {
     setMade(site);
     load();
+  };
+  // A row's action starts ('') or fails: a "made" note from an earlier action is no longer
+  // what just happened, and its banner remounts for the next one.
+  const onRowError = (message: string) => {
+    setError(message);
+    setMade(null);
   };
   // A row changed: the "made" note may now point at something taken down or deleted.
   const onChanged = () => {
@@ -949,12 +1018,14 @@ export function SitesPage() {
           {rows.map((site) => (
             <Row
               key={site.id}
+              now={now}
               site={site}
               shortUsed={shortUsed}
               shortCap={caps?.short_names}
               maxBytes={caps?.page_bytes}
+              onMade={onMade}
               onChanged={onChanged}
-              onError={setError}
+              onError={onRowError}
             />
           ))}
         </ul>
@@ -999,7 +1070,11 @@ export function SitesPage() {
             role="status"
             className="flex flex-wrap items-center gap-2 rounded-xl border border-line-faint bg-cream p-3 text-sm text-charcoal"
           >
-            {made.kind === 'page' ? 'Published at' : 'Made a short link:'}
+            {made.kind === 'link'
+              ? 'Made a short link:'
+              : made.status === 'published'
+                ? 'Published at'
+                : 'Copied, taken down:'}
             <a href={made.address} target="_blank" rel="noopener noreferrer" className="text-brand-ink underline">
               {made.address}
             </a>
