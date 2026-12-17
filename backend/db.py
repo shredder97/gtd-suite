@@ -71,6 +71,9 @@ _LISTS_DDL = (
     enhanced_security INTEGER NOT NULL DEFAULT 0,
     agent_used_at     TEXT,
     ai_alert_at       TEXT,
+    -- The GitHub star line under Connect your AI's first green status: stamped when the
+    -- person stars or closes it (lists.star_nudge_done), and never shown again.
+    star_nudge_at     TEXT,
 """
     + caps.LISTS_DDL
 )
@@ -605,6 +608,15 @@ CREATE TABLE IF NOT EXISTS brain_contradictions (
 );
 CREATE INDEX IF NOT EXISTS idx_brain_contradictions_brain ON brain_contradictions(brain_id, settled_at);
 CREATE INDEX IF NOT EXISTS idx_brain_contradictions_list ON brain_contradictions(list_id);
+-- Questions an AI asked the person on the brain's behalf (brain.tickle_record): when and how
+-- often, so a question rests. Bookkeeping, not content: its rows go with their brain.
+CREATE TABLE IF NOT EXISTS brain_tickles (
+    brain_id    INTEGER NOT NULL REFERENCES brains(id) ON DELETE CASCADE,
+    question    TEXT NOT NULL,
+    last_at     TEXT NOT NULL,
+    count       INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (brain_id, question)
+);
 -- Brain search's full-text index over pages and memories: _migrate step 22 (_BRAIN_FTS).
 
 -- Common Brain's files (files.py), one row per version; the bytes are in the object store
@@ -853,6 +865,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     41. `template_outputs` (sites.fill_template): a new table, empty; one output page per
         template and date.
     42. `board_links` (board_links.py): a new table, empty; one revocable public link per board.
+    43. `lists.star_nudge_at`: a plain added column, empty on every existing account.
+    44. `brain_tickles` (brain.tickle_record): a new table (in _SCHEMA); nothing here, and no
+        question has been asked yet.
     """
     from backend import brain, lists, sites  # here, not at the top: lists imports this module
 
@@ -1124,6 +1139,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
                 "list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE, "
                 "token TEXT NOT NULL UNIQUE, created TEXT NOT NULL)"
             )
+            # Step 43: the GitHub star line's stamp (lists.star_nudge_done).
+            if "star_nudge_at" not in {r["name"] for r in conn.execute("PRAGMA table_info(lists)")}:
+                conn.execute("ALTER TABLE lists ADD COLUMN star_nudge_at TEXT")
             # After the rebuild: SQLite refuses to drop a table a trigger names.
             for trigger in _rev_triggers():
                 conn.execute(trigger)

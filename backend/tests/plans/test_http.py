@@ -29,6 +29,7 @@ def test_route_table_is_exactly_the_planned_surface(client):
         ("GET", f"{a}/capture-link"),
         ("POST", f"{a}/capture-link/rotate"),
         ("GET", f"{a}/ai-tools"),
+        ("POST", f"{a}/star-nudge/done"),
         ("PUT", f"{a}/security"),
         ("GET", f"{a}/security/reads"),
         ("GET", f"{a}/agent-link"),
@@ -176,6 +177,7 @@ def test_route_table_is_exactly_the_planned_surface(client):
         ("PUT", f"{a}/sites/{{site_id}}"),
         ("DELETE", f"{a}/sites/{{site_id}}"),
         ("POST", f"{a}/sites/{{site_id}}/zip-link"),
+        ("GET", f"{a}/sites/{{site_id}}/short-name"),
         ("GET", f"{a}/sites/{{site_id}}/data"),
         ("DELETE", f"{a}/sites/{{site_id}}/data"),
         # Notes GTD (note_routes.py)
@@ -245,6 +247,7 @@ def test_the_session_names_the_list_and_needs_no_x_list(new_list):
         "brains": [{"id": brain.first_brain(made["list_id"]), "name": "", "folder": "brain", "status": "active"}],
         "apps": ["todo", "projects", "notes"],  # a hosted account made in Todo starts with the family
         "ai_tools": [],  # no AI tool has called yet
+        "star_nudge": True,  # hosted, and the GitHub star line not yet starred or closed
         "plan": {"raised": False, "tier": None, "free": False},
     }
     assert re.fullmatch(r"[1-9]\d{3}-\d{4}", res.json()["account_no"])
