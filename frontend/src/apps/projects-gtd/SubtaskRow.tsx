@@ -74,8 +74,9 @@ function SubtaskForm({
   const [error, setError] = useState('');
   const choices: { id: number | 'me'; name: string }[] = people.map((p) => ({ id: personId(p), name: p.name }));
   if (!people.length && !original.includes('me')) choices.push({ id: 'me', name: 'Me' });
+  const assignable = ['me', ...choices.map((c) => c.id)];
   // Archived people can still appear on a step. Allow removal, but don't resubmit
-  // unchanged assignments since only active people can be assigned by the API.
+  // them: only active people can be assigned by the API, so a change drops them.
   for (const p of step.assignees) {
     if (!choices.some((c) => c.id === personId(p))) choices.push({ id: personId(p), name: p.name });
   }
@@ -93,7 +94,7 @@ function SubtaskForm({
               title: title.trim(),
               due_on: due || null,
               version: step.version,
-              ...(changed && { assignee_ids: ids }),
+              ...(changed && { assignee_ids: ids.filter((id) => assignable.includes(id)) }),
             },
       );
     } catch (e) {

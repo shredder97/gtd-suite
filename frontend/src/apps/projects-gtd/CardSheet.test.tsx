@@ -309,6 +309,20 @@ describe('CardSheet named checklists', () => {
     });
   });
 
+  it('drops an archived assignee when someone else is ticked', async () => {
+    await openThread();
+    const form = (await editStep('Prime')).closest('form')!;
+    const sam = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Sam')!.querySelector('input')!;
+    await act(async () => sam.click());
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(22, {
+      title: 'Prime',
+      version: 2,
+      due_on: '2026-11-02',
+      assignee_ids: [2],
+    });
+  });
+
   it('clears an archived assignee and the due date', async () => {
     await openThread();
     const form = (await editStep('Prime')).closest('form')!;
