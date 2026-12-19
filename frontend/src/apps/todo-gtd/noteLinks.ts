@@ -9,7 +9,8 @@
  *  and opens over https. A bare name ("google.com") does not: "e.g." and "notes.txt" would.
  */
 const ADDRESS = /\b(?:https?:\/\/|www\.)[^\s<>"'`“”‘’«»]+/gi;
-const TRAILING = /[.,;:!?*_~…]+$/;
+const TRAILING = /[.,;:!?*_~…]/;
+const OPENER: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
 
 export function noteLinks(notes: string): string[] {
   const found: string[] = [];
@@ -33,19 +34,19 @@ export function noteLinks(notes: string): string[] {
 /** Drop closing punctuation, and a closing bracket the address did not open
  *  ("(https://a.com)" ends at .com, "https://en.wikipedia.org/wiki/Foo_(bar)" keeps its bracket). */
 function trimEnd(url: string): string {
-  let out = url;
-  for (;;) {
-    const before = out;
-    out = out.replace(TRAILING, '');
-    for (const [open, close] of [
-      ['(', ')'],
-      ['[', ']'],
-      ['{', '}'],
-    ]) {
-      if (out.endsWith(close) && count(out, close) > count(out, open)) out = out.slice(0, -1);
-    }
-    if (out === before) return out;
+  // Count each bracket once and walk back from the end, so a long run of closers stays linear.
+  const unopened: Record<string, number> = {};
+  for (const [close, open] of Object.entries(OPENER)) unopened[close] = count(url, close) - count(url, open);
+  let end = url.length;
+  while (end > 0) {
+    const ch = url[end - 1];
+    if (TRAILING.test(ch)) end--;
+    else if (unopened[ch] > 0) {
+      unopened[ch]--;
+      end--;
+    } else break;
   }
+  return url.slice(0, end);
 }
 
 const count = (s: string, ch: string) => s.split(ch).length - 1;

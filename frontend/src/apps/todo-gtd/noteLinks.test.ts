@@ -57,4 +57,10 @@ describe('noteLinks', () => {
   it('skips a bare scheme with no host', () => {
     expect(noteLinks('https:// and http://')).toEqual([]);
   });
+
+  it('drops a long run of closing brackets quickly (notes hold up to 20,000 characters)', () => {
+    const start = performance.now();
+    expect(noteLinks('https://a.com/' + ')'.repeat(19_986))).toEqual(['https://a.com/']);
+    expect(performance.now() - start).toBeLessThan(200);
+  });
 });
