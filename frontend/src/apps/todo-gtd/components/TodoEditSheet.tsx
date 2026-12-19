@@ -95,7 +95,8 @@ export function TodoEditSheet({ todo, defaults, projects, contexts, onClose, onS
   const isEvery = repeat === 'every' || repeat.startsWith('every:');
   const effectiveRepeat = isEvery ? `every:${everyN || '1'}` : repeat;
 
-  const save = async () => {
+  /** `to` is the status written: the Status field's, or 'done' from the Done button. */
+  const save = async (to: TodoStatus = status) => {
     if (!title.trim() || busy) return;
     setBusy(true);
     setError('');
@@ -106,7 +107,7 @@ export function TodoEditSheet({ todo, defaults, projects, contexts, onClose, onS
       tags: parseTags(tags),
       people: parseTags(people),
       area_id: areaSel ? Number(areaSel) : null,
-      status,
+      status: to,
       star,
       due_date: due || null,
       revisit_on: revisit || null,
@@ -129,7 +130,7 @@ export function TodoEditSheet({ todo, defaults, projects, contexts, onClose, onS
         // from the POST-update row, so a save that sets done AND edits the repeat
         // rule completed under the NEW rule. Stamping the old one makes undo's
         // duplicate-occurrence warning wrong in both directions.
-        if (status === 'done' && todo.status !== 'done') {
+        if (to === 'done' && todo.status !== 'done') {
           queueUndo({ ...todo, repeat: effectiveRepeat });
         }
         // this sheet FILES an inbox item too. `TriageCard`'s Edit button
@@ -138,7 +139,7 @@ export function TodoEditSheet({ todo, defaults, projects, contexts, onClose, onS
         // mis-click behind it; withholding the row on one of the two routes out of
         // the inbox makes the affordance silently conditional. `todo` still holds
         // the pre-write status and context, which is what undo restores.
-        else if (todo.status === 'inbox' && status !== 'inbox' && context.trim()) {
+        else if (todo.status === 'inbox' && to !== 'inbox' && context.trim()) {
           queueUndo(todo, 'filed');
         }
         // A pending row is invalidated by a write that MOVES the todo off where the
@@ -156,7 +157,7 @@ export function TodoEditSheet({ todo, defaults, projects, contexts, onClose, onS
         // CONTEXT too, so re-filing the item under a different context here is a
         // later decision that must retire the offer, where the very same edit leaves
         // a mark-done row (which puts back only the status) perfectly valid.
-        else if (status !== todo.status || (hasPendingFiling(todo.id) && context.trim() !== todo.context)) {
+        else if (to !== todo.status || (hasPendingFiling(todo.id) && context.trim() !== todo.context)) {
           dropUndo(todo.id);
         }
       } else {
@@ -460,6 +461,17 @@ export function TodoEditSheet({ todo, defaults, projects, contexts, onClose, onS
           >
             Cancel
           </button>
+          {/* Saves the edits too, so nothing typed here is lost. */}
+          {todo && todo.status !== 'done' && (
+            <button
+              type="button"
+              onClick={() => void save('done')}
+              disabled={!title.trim() || busy}
+              className="ml-auto rounded-lg border border-green-600 px-4 py-2 text-sm font-heading text-green-700 hover:bg-green-50 disabled:opacity-40 dark:text-green-400 dark:hover:bg-green-950/30"
+            >
+              Done ✓
+            </button>
+          )}
         </div>
       </div>
     </div>
