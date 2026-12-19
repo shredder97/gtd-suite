@@ -39,6 +39,7 @@ vi.mock('../projects-gtd/api', async (original) => ({
 }));
 
 import { CARD_CHANGED, CARD_CHANGED_UNREAD } from '../projects-gtd/api';
+import { refreshLists } from './hooks';
 import { NextActionsPage } from './NextActionsPage';
 import { bootstrap, resetSession } from './session';
 import { resetUndoQueue, takeAll } from './undoQueue';
@@ -424,6 +425,19 @@ describe('the "From Projects GTD" group', () => {
       finish(todo({ completed: true }));
     });
     expect([box('Book the inspection').disabled, struck('Book the inspection')]).toEqual([false, true]);
+  });
+
+  it('keeps a row checked when a refresh read before the check answers after it', async () => {
+    projects.completeItem.mockResolvedValue(todo({ completed: true }));
+    await show();
+    let answer!: (mine: { todos: Item[]; cards: Card[] }) => void;
+    projects.getAssignments.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    await act(async () => {
+      void refreshLists();
+    });
+    await click(box('Book the inspection'));
+    await act(async () => answer({ todos: [todo()], cards: [card()] }));
+    expect([box('Book the inspection').checked, undo('Book the inspection')?.textContent]).toEqual([true, 'Undo']);
   });
 
   it('checks off a repeating to-do and card as any other; the next one waits for a reload', async () => {

@@ -6,7 +6,7 @@
 // A checked row stays in place, struck through, with its own Undo, until the page
 // reloads. It does not use Todo's undo queue (undoQueue.ts), which goes by to-do id:
 // a Projects GTD to-do or card can carry the number of one of Todo's.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, apiErrorMessage } from '../../core/api/client';
 import {
   CARD_CHANGED,
@@ -87,17 +87,19 @@ export function FromProjects({ search, facets }: { search: string; facets: boole
   const today = todayStr(new Date(), useListTz());
 
   // An extra: when it cannot be read, the page shows without it. Answers whether it was read.
-  const load = useCallback(
-    () =>
-      trackLoad(getAssignments()).then(
-        (mine) => {
-          setRows(toRows(mine));
-          return true;
-        },
-        () => false,
-      ),
-    [],
-  );
+  // Only the latest read lands, and a row's write makes any read in flight stale: it may
+  // have been answered before the write, and would put the row back unchecked.
+  const loadSeq = useRef(0);
+  const load = useCallback(() => {
+    const seq = ++loadSeq.current;
+    return trackLoad(getAssignments()).then(
+      (mine) => {
+        if (seq === loadSeq.current) setRows(toRows(mine));
+        return true;
+      },
+      () => false,
+    );
+  }, []);
   useEffect(() => {
     if (on) void load();
   }, [on, load]);
@@ -114,10 +116,13 @@ export function FromProjects({ search, facets }: { search: string; facets: boole
    *  since it was read (409) is left alone: the group says so and shows the latest.
    *  Any other failure leaves the row as it was, with the reason under it. */
   const write = async (row: Row, call: () => Promise<Partial<Row>>, fallback: string) => {
+    loadSeq.current++;
     patch(row.key, { busy: true, error: '' });
     setNote('');
     try {
-      patch(row.key, { busy: false, ...(await call()) });
+      const change = await call();
+      loadSeq.current++;
+      patch(row.key, { busy: false, ...change });
     } catch (e) {
       const changed = row.card !== null && e instanceof ApiError && e.status === 409;
       patch(row.key, { busy: false, error: changed ? '' : apiErrorMessage(e, fallback) });

@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   getConfig: vi.fn(),
   getFilters: vi.fn(),
   listProjects: vi.fn(),
+  listProjectLinks: vi.fn(),
   listTodos: vi.fn(),
   todayTodos: vi.fn(),
   updateTodo: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock('../projects-gtd/api', async (original) => ({
 
 import { notifyTodosChanged } from './hooks';
 import { NextActionsPage } from './NextActionsPage';
+import { ProjectsPage } from './ProjectsPage';
 import { bootstrap, resetSession } from './session';
 import { TodayPage } from './TodayPage';
 import { TodoShell } from './TodoShell';
@@ -67,6 +69,7 @@ beforeEach(async () => {
   api.getConfig.mockResolvedValue({ app: 'todo', apps: {} });
   api.getFilters.mockResolvedValue({ contexts: [], tags: [], status_counts: {} });
   api.listProjects.mockResolvedValue([]);
+  api.listProjectLinks.mockResolvedValue([]);
   api.listTodos.mockResolvedValue([]);
   api.todayTodos.mockResolvedValue([]);
   projects.getAssignments.mockResolvedValue({ todos: [], cards: [] });
@@ -199,6 +202,16 @@ describe('pull to refresh', () => {
     expect(projects.getAssignments).not.toHaveBeenCalled();
     await pull(150);
     expect(projects.getAssignments).toHaveBeenCalledTimes(1);
+  });
+
+  it('reloads the Projects page after an undo and on a pull', async () => {
+    await show(<ProjectsPage />);
+    api.listProjects.mockClear();
+    await act(async () => notifyTodosChanged());
+    expect(api.listProjects).toHaveBeenCalledTimes(1);
+    api.listProjects.mockClear();
+    await pull(150);
+    expect(api.listProjects).toHaveBeenCalled();
   });
 
   it('is not on Settings, which has no list', async () => {
