@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ApiError, apiErrorMessage } from '../../core/api/client';
 import { updateItem } from './api';
 import { usePeople } from './ProjectsShell';
@@ -65,9 +65,7 @@ function SubtaskForm({
   onChanged,
   onConflict,
 }: Pick<RowProps, 'step' | 'onChanged' | 'onConflict'> & { close: () => void }) {
-  const { people, reload } = usePeople();
-  // Fresh active people, so someone added elsewhere is not taken for archived.
-  useEffect(reload, [reload]);
+  const { people } = usePeople();
   const [title, setTitle] = useState(step.title);
   const [due, setDue] = useState(step.due_on ?? '');
   const original = step.assignees.map(personId);
@@ -77,10 +75,8 @@ function SubtaskForm({
   const choices: { id: number | 'me'; name: string }[] = people.map((p) => ({ id: personId(p), name: p.name }));
   if (!choices.some((c) => c.id === 'me') && !original.includes('me')) choices.push({ id: 'me', name: 'Me' });
   // Archived people can still appear on a step. Allow removal, but don't resubmit
-  // them: only active people can be assigned by the API. Without a loaded list,
-  // send everything and let the server say no rather than drop someone silently.
-  const archived = (id: number | 'me') =>
-    people.length > 0 && id !== 'me' && original.includes(id) && !people.some((p) => personId(p) === id);
+  // them: only active people can be assigned by the API. Each assignee says its own status.
+  const archived = new Set(step.assignees.filter((p) => p.status === 'archived').map(personId));
   for (const p of step.assignees) {
     if (!choices.some((c) => c.id === personId(p))) choices.push({ id: personId(p), name: p.name });
   }
@@ -98,7 +94,7 @@ function SubtaskForm({
               title: title.trim(),
               due_on: due || null,
               version: step.version,
-              ...(changed && { assignee_ids: ids.filter((id) => !archived(id)) }),
+              ...(changed && { assignee_ids: ids.filter((id) => !archived.has(id)) }),
             },
       );
     } catch (e) {

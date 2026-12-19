@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../core/api/client';
-import type { Board, Card, Item } from './types';
+import type { Board, Card, Item, Person } from './types';
 
 const api = vi.hoisted(() => ({
   updateCard: vi.fn(),
@@ -228,7 +228,8 @@ describe('CardSheet subtasks', () => {
 
 describe('CardSheet named checklists', () => {
   const flat = { id: 23, title: 'Flat task', parent_id: null, completed: false, version: 7, assignees: [] };
-  const openThread = async (reload: () => Promise<null> = async () => null) => {
+  const pat: Person = { id: 5, name: 'Pat', kind: 'person', color: '', status: 'archived' };
+  const openThread = async (reload: () => Promise<null> = async () => null, primeAssignees: Person[] = [pat]) => {
     api.cardThread.mockResolvedValue({
       comments: [],
       boosts: [],
@@ -240,7 +241,7 @@ describe('CardSheet named checklists', () => {
           title: 'Prime',
           version: 2,
           due_on: '2026-11-02',
-          assignees: [{ id: 5, name: 'Pat', kind: 'person', color: '', status: 'archived' }],
+          assignees: primeAssignees,
           parent_id: 20,
           completed: false,
         },
@@ -323,11 +324,10 @@ describe('CardSheet named checklists', () => {
     });
   });
 
-  it('refreshes people on open and offers Me when only AI tools are listed', async () => {
+  it('offers Me when only AI tools are listed', async () => {
     peopleState.people = [{ id: 9, kind: 'ai', name: 'Claude' }];
     await openThread();
     const form = (await editStep('Flat task')).closest('form')!;
-    expect(peopleState.reload).toHaveBeenCalled();
     const names = [...form.querySelectorAll('label')].map((l) => l.textContent);
     expect(names).toEqual(['Claude', 'Me', 'Due date']);
     const me = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Me')!.querySelector('input')!;
@@ -341,27 +341,26 @@ describe('CardSheet named checklists', () => {
     });
   });
 
-  it('sends every ticked assignee when the people list did not load', async () => {
-    peopleState.people = [];
-    await openThread();
+  it('keeps an active assignee the cached people list does not have yet', async () => {
+    await openThread(undefined, [{ id: 7, name: 'Lee', kind: 'person', color: '', status: 'active' }, pat]);
     const form = (await editStep('Prime')).closest('form')!;
-    const me = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Me')!.querySelector('input')!;
-    await act(async () => me.click());
+    const sam = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Sam')!.querySelector('input')!;
+    await act(async () => sam.click());
     await action('Save');
     expect(api.updateItem).toHaveBeenCalledWith(22, {
       title: 'Prime',
       version: 2,
       due_on: '2026-11-02',
-      assignee_ids: [5, 'me'],
+      assignee_ids: [7, 2],
     });
   });
 
   it('clears an archived assignee and the due date', async () => {
     await openThread();
     const form = (await editStep('Prime')).closest('form')!;
-    const pat = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Pat')!.querySelector('input')!;
-    expect(pat.checked).toBe(true);
-    await act(async () => pat.click());
+    const box = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Pat')!.querySelector('input')!;
+    expect(box.checked).toBe(true);
+    await act(async () => box.click());
     await type(form.querySelector<HTMLInputElement>('[aria-label="Due date"]')!, '');
     await action('Save');
     expect(api.updateItem).toHaveBeenCalledWith(22, { title: 'Prime', version: 2, due_on: null, assignee_ids: [] });
