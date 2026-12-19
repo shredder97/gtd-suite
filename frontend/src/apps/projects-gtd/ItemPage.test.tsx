@@ -16,9 +16,10 @@ const api = vi.hoisted(() => ({
   updateItem: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('./api', () => api);
+const people = vi.hoisted(() => ({ people: [], reload: () => {} }));
 vi.mock('./ProjectsShell', () => ({
   ProjectsShell: ({ children }: { children: ReactNode }) => children,
-  usePeople: () => ({ people: [] }),
+  usePeople: () => people,
 }));
 
 function CardLocation() {

@@ -31,14 +31,12 @@ const api = vi.hoisted(() => ({
   updateItem: vi.fn(),
 }));
 vi.mock('./api', () => api);
-vi.mock('./ProjectsShell', () => ({
-  usePeople: () => ({
-    people: [
-      { id: 1, kind: 'me', name: 'Will' },
-      { id: 2, kind: 'person', name: 'Sam' },
-    ],
-  }),
-}));
+const team = [
+  { id: 1, kind: 'me', name: 'Will' },
+  { id: 2, kind: 'person', name: 'Sam' },
+];
+const peopleState = vi.hoisted(() => ({ people: [] as unknown[], reload: vi.fn() }));
+vi.mock('./ProjectsShell', () => ({ usePeople: () => peopleState }));
 
 import { CardSheet } from './CardSheet';
 
@@ -77,6 +75,8 @@ let root: ReturnType<typeof createRoot>;
 let onClose: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(async () => {
+  peopleState.people = team;
+  peopleState.reload.mockReset();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   api.updateCard.mockReset();
   api.moveCard.mockReset();
@@ -320,6 +320,39 @@ describe('CardSheet named checklists', () => {
       version: 2,
       due_on: '2026-11-02',
       assignee_ids: [2],
+    });
+  });
+
+  it('refreshes people on open and offers Me when only AI tools are listed', async () => {
+    peopleState.people = [{ id: 9, kind: 'ai', name: 'Claude' }];
+    await openThread();
+    const form = (await editStep('Flat task')).closest('form')!;
+    expect(peopleState.reload).toHaveBeenCalled();
+    const names = [...form.querySelectorAll('label')].map((l) => l.textContent);
+    expect(names).toEqual(['Claude', 'Me', 'Due date']);
+    const me = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Me')!.querySelector('input')!;
+    await act(async () => me.click());
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(23, {
+      title: 'Flat task',
+      version: 7,
+      due_on: null,
+      assignee_ids: ['me'],
+    });
+  });
+
+  it('sends every ticked assignee when the people list did not load', async () => {
+    peopleState.people = [];
+    await openThread();
+    const form = (await editStep('Prime')).closest('form')!;
+    const me = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Me')!.querySelector('input')!;
+    await act(async () => me.click());
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(22, {
+      title: 'Prime',
+      version: 2,
+      due_on: '2026-11-02',
+      assignee_ids: [5, 'me'],
     });
   });
 
