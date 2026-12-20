@@ -15,17 +15,21 @@ let current: ToastMsg[] = [];
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const listeners = new Set<(t: ToastMsg[]) => void>();
 
+/** Take one toast off the screen: its time is up, or it was swiped away. */
+export function dismissToast(id: number) {
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  current = current.filter((t) => t.id !== id);
+  listeners.forEach((l) => l(current));
+}
+
 function push(kind: ToastMsg['kind'], text: string) {
   const msg = { id: nextId++, kind, text };
   current = [...current, msg];
   listeners.forEach((l) => l(current));
   timers.set(
     msg.id,
-    setTimeout(() => {
-      timers.delete(msg.id);
-      current = current.filter((t) => t.id !== msg.id);
-      listeners.forEach((l) => l(current));
-    }, 5000),
+    setTimeout(() => dismissToast(msg.id), 5000),
   );
 }
 
