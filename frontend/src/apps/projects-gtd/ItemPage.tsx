@@ -28,6 +28,7 @@ import { MoveCopyDialog } from './MoveCopy';
 import { scheduleText } from './CheckinsPage';
 import { CATEGORIES } from './MessageBoardPage';
 import { ProjectsShell, usePeople } from './ProjectsShell';
+import { SUBTASK_CHANGED, SubtaskRow } from './SubtaskRow';
 import { todayStr } from '../todo-gtd/util';
 import { AddTodo, changeDates, CompletedToggle, dropTodo, TodoRow } from './TodosPage';
 import type { Item, Person, Project, Thread, Tool } from './types';
@@ -179,7 +180,17 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 /** A to-do's subtasks: each checks off on its own. */
-function Subtasks({ todo, steps, reload }: { todo: Item; steps: Item[]; reload: () => void }) {
+function Subtasks({
+  todo,
+  steps,
+  reload,
+  onConflict,
+}: {
+  todo: Item;
+  steps: Item[];
+  reload: () => void;
+  onConflict: () => void;
+}) {
   const [title, setTitle] = useState('');
   const add = async () => {
     if (!title.trim()) return;
@@ -191,20 +202,14 @@ function Subtasks({ todo, steps, reload }: { todo: Item; steps: Item[]; reload: 
     <div>
       <ul className="space-y-1">
         {steps.map((s) => (
-          <li key={s.id} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              className="bc-checkbox"
-              checked={s.completed}
-              aria-label={`Subtask ${s.title}`}
-              onChange={() => void completeItem(s.id, !s.completed).then(reload)}
-            />
-            <span className={s.completed ? 'text-bc-subtle line-through' : ''}>{s.title}</span>
-            {s.assignees.length > 0 && (
-              <span className="text-[13px] text-bc-subtle">{s.assignees.map((a) => a.name).join(', ')}</span>
-            )}
-            {s.due_on && <span className="text-[13px] text-bc-subtle">· {day(s.due_on)}</span>}
-          </li>
+          <SubtaskRow
+            key={s.id}
+            step={s}
+            readOnly={todo.status !== 'active'}
+            onToggle={() => void completeItem(s.id, !s.completed).then(reload)}
+            onChanged={reload}
+            onConflict={onConflict}
+          />
         ))}
       </ul>
       <form
@@ -1025,7 +1030,18 @@ export function ItemPage() {
                     )}
                   </Field>
                   <Field label="Subtasks">
-                    <Subtasks todo={item} steps={kids} reload={load} />
+                    <Subtasks
+                      todo={item}
+                      steps={kids}
+                      reload={() => {
+                        setNote('');
+                        load();
+                      }}
+                      onConflict={() => {
+                        setNote(SUBTASK_CHANGED);
+                        load();
+                      }}
+                    />
                   </Field>
                 </div>
               )}

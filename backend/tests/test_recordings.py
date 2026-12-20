@@ -65,6 +65,16 @@ def test_an_archived_person_cannot_be_assigned_by_id(L, B):
         make(L, B, "todo", "x", assignee_ids=[ana["id"]])
 
 
+def test_a_step_shows_an_assignee_archived_later_as_archived(L, B):
+    ana = people.add(L, "Ana")
+    card = boards.create_card(L, B, "Tiles")
+    step = make(L, B, "step", "Measure", card_id=card["id"], assignee_ids=[ana["id"], "me"])
+    assert [a["status"] for a in step["assignees"]] == ["active", "active"]
+    people.update(L, ana["id"], {"status": "archived"})
+    shown = recordings.get(L, step["id"])["assignees"]
+    assert [(a["name"], a["status"]) for a in shown] == [("Ana", "archived"), ("Me", "active")]
+
+
 def test_people_can_be_added_named_and_resolved(L, B):
     ana = people.add(L, "Ana", "Designer")
     assert ana["title"] == "Designer" and ana["color"] in people.COLORS

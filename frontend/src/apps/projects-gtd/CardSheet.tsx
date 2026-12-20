@@ -24,6 +24,7 @@ import {
 import { REPEATS } from './CalendarPage';
 import { pressRule, type Rule } from './api';
 import { usePeople } from './ProjectsShell';
+import { SUBTASK_CHANGED, SubtaskRow } from './SubtaskRow';
 import { pastedTodos } from './TodosPage';
 import type { Board, BoardSummary, Card, Item, Position } from './types';
 import { Avatar, Boosts, ColorPicker, Comments } from './ui';
@@ -149,6 +150,8 @@ function Checklist({
   archived,
   add,
   complete,
+  onStepChanged,
+  onStepConflict,
   toCard,
   rename,
   archive,
@@ -160,6 +163,8 @@ function Checklist({
   archived: boolean;
   add: (titles: string[]) => Promise<boolean>;
   complete: (step: Item) => Promise<unknown>;
+  onStepChanged: (archived: boolean) => void;
+  onStepConflict: () => void;
   toCard: (step: Item) => Promise<void>;
   // Resolves true when the rename form should close.
   rename?: (title: string, readAt: number | undefined) => Promise<boolean>;
@@ -242,26 +247,26 @@ function Checklist({
       )}
       <ul className="mt-1 space-y-1">
         {shown.map((s) => (
-          <li key={s.id} className="group flex items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="bc-checkbox"
-              checked={s.completed}
-              aria-label={`Subtask ${s.title}`}
-              onChange={() => void complete(s)}
-            />
-            <span className={`flex-1 ${s.completed ? 'text-bc-subtle line-through' : ''}`}>{s.title}</span>
-            {!archived && (
-              <button
-                type="button"
-                onClick={() => void toCard(s)}
-                aria-label={`Make "${s.title}" a card`}
-                className="hidden text-xs text-bc-blue underline group-hover:inline group-focus-within:inline"
-              >
-                Make it a card
-              </button>
-            )}
-          </li>
+          <SubtaskRow
+            key={s.id}
+            step={s}
+            readOnly={archived}
+            onToggle={() => void complete(s)}
+            onChanged={onStepChanged}
+            onConflict={onStepConflict}
+            extra={
+              !archived && (
+                <button
+                  type="button"
+                  onClick={() => void toCard(s)}
+                  aria-label={`Make "${s.title}" a card`}
+                  className="py-1 text-xs text-bc-blue underline"
+                >
+                  Make it a card
+                </button>
+              )
+            }
+          />
         ))}
       </ul>
       {/* The server refuses new subtasks on an archived card: restore it first. */}
@@ -328,6 +333,15 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
   const refreshSteps = () => {
     load();
     onCardsChanged();
+  };
+  const onStepChanged = (archived: boolean) => {
+    setError('');
+    if (archived) refreshSteps();
+    else load();
+  };
+  const onStepConflict = () => {
+    setError(SUBTASK_CHANGED);
+    refreshSteps();
   };
   const complete = (s: Item) => completeItem(s.id, !s.completed).then(refreshSteps, fail);
   // Names the version it was read at, like the card's own fields: a stale form never
@@ -421,6 +435,8 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
         archived={card.status === 'archived'}
         add={(titles) => addSteps(titles)}
         complete={complete}
+        onStepChanged={onStepChanged}
+        onStepConflict={onStepConflict}
         toCard={toCard}
       />
       {(thread.checklists ?? []).map((list) => (
@@ -432,6 +448,8 @@ function CardThread({ card, position, onCardsChanged }: { card: Card; position: 
           archived={card.status === 'archived'}
           add={(titles) => addSteps(titles, list.id)}
           complete={complete}
+          onStepChanged={onStepChanged}
+          onStepConflict={onStepConflict}
           toCard={toCard}
           version={list.version}
           rename={(title, readAt) => changeChecklist(list, { title }, readAt)}
