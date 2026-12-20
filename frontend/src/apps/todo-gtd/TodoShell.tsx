@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMediaQuery, useMenuLayout } from '../../core/theme/menuLayout';
+import { SwipeAway } from '../../shared/swipe/SwipeAway';
 import { AppBar } from './components/AppBar';
 import { QuickAdd } from './components/QuickAdd';
 import { BottomBar, Sidebar, TopMenu } from './components/ShellMenu';
@@ -9,7 +10,7 @@ import { KeepBanner } from './KeepBanner';
 import { PHONE_QUERY, SIDEBAR_QUERY, shellMode, type ListKey } from './menu';
 import { todoPath } from './publicMode';
 import { NextStepButton, SettingsGear } from './settings/HeaderSetup';
-import { useToasts } from './toast';
+import { dismissToast, useToasts } from './toast';
 import { useTodoMeta } from './useTodoMeta';
 
 /** A page's identity for the shell: one of the menu's lists, or Settings ('connect', the
@@ -144,8 +145,9 @@ export function TodoShell({ active, hideQuickAdd, onAdded, inlineUndo, children 
           opts back in. On a phone the stack sits above the bottom bar. */}
       <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--bottom-bar)+1rem)] z-50 flex flex-col items-center gap-2 px-4">
         {toasts.map((t) => (
-          <div
+          <SwipeAway
             key={t.id}
+            onDismiss={() => dismissToast(t.id)}
             role="status"
             className={`pointer-events-auto w-full max-w-sm rounded-xl border px-4 py-2.5 text-sm shadow-lg ${
               t.kind === 'error'
@@ -154,7 +156,7 @@ export function TodoShell({ active, hideQuickAdd, onAdded, inlineUndo, children 
             }`}
           >
             {t.text}
-          </div>
+          </SwipeAway>
         ))}
         {!inlineUndo && <UndoPill />}
       </div>

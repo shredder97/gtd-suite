@@ -181,6 +181,26 @@ describe('UndoPill', () => {
     expect(findButton('Undo all')).toBeDefined();
   });
 
+  it('swiped away, withdraws the offer and writes nothing', () => {
+    renderPill();
+    act(() => {
+      queueUndo(todo({ id: 1, title: 'one' }));
+      queueUndo(todo({ id: 2, title: 'two' }));
+    });
+    for (const [type, clientX] of [
+      ['pointerdown', 0],
+      ['pointermove', 120],
+      ['pointerup', 120],
+    ] as const) {
+      act(() => {
+        pill()!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX, buttons: 1 }));
+      });
+    }
+    expect(pill()).toBeNull();
+    advance(UNDO_WINDOW_MS);
+    expect(updateTodoMock).not.toHaveBeenCalled();
+  });
+
   it('gives each row its own timer — a later completion never extends an earlier one', () => {
     renderPill();
     act(() => {
