@@ -3,6 +3,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+import { ApiError } from '../../core/api/client';
 import { SearchPage } from './EverythingPage';
 import { ItemPage } from './ItemPage';
 
@@ -15,9 +16,10 @@ const api = vi.hoisted(() => ({
   updateItem: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('./api', () => api);
+const people = vi.hoisted(() => ({ people: [], reload: () => {} }));
 vi.mock('./ProjectsShell', () => ({
   ProjectsShell: ({ children }: { children: ReactNode }) => children,
-  usePeople: () => ({ people: [] }),
+  usePeople: () => people,
 }));
 
 function CardLocation() {
@@ -84,5 +86,115 @@ it('links search results to the checklist for grouped steps and the card for fla
     ]);
   } finally {
     act(() => root.unmount());
+  }
+});
+
+const step = { id: 21, type: 'step', title: 'Sand', version: 3, assignees: [], completed: false };
+const todoThread = {
+  recording: {
+    id: 20,
+    type: 'todo',
+    board_id: 1,
+    board_name: 'Kitchen',
+    title: 'Paint',
+    status: 'active',
+    created_at: '2026-11-01T00:00:00Z',
+    assignees: [],
+    completed: false,
+  },
+  ancestors: [],
+  children: [step],
+  comments: [],
+};
+
+async function openTodo(status = 'active') {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  api.getItem.mockResolvedValueOnce({ ...todoThread, recording: { ...todoThread.recording, status } });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={['/i/20']}>
+        <Routes>
+          <Route path="/i/:id" element={<ItemPage />} />
+        </Routes>
+      </MemoryRouter>,
+    ),
+  );
+  const click = async (name: string) => {
+    const row = host.querySelector('[aria-label="Subtask title"]')?.closest('form') ?? host;
+    await act(async () =>
+      [...row.querySelectorAll('button')]
+        .find((b) => b.getAttribute('aria-label') === name || b.textContent === name)!
+        .click(),
+    );
+  };
+  return {
+    host,
+    click,
+    close: () => {
+      act(() => root.unmount());
+      host.remove();
+    },
+  };
+}
+
+it('renames and assigns a to-do subtask to Me, then archives its refreshed version', async () => {
+  const { host, click, close } = await openTodo();
+  try {
+    await click('Edit "Sand"');
+    const title = host.querySelector<HTMLInputElement>('[aria-label="Subtask title"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, 'Sand door');
+      title.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const me = title.closest('form')!.querySelector<HTMLInputElement>('input[type=checkbox]')!;
+    expect(me.closest('label')?.textContent).toBe('Me');
+    await act(async () => me.click());
+    api.getItem.mockResolvedValueOnce({
+      ...todoThread,
+      children: [{ ...step, title: 'Sand door', version: 4, assignees: [{ kind: 'me', id: 1, name: 'Will' }] }],
+    });
+    await click('Save');
+    expect(api.updateItem).toHaveBeenLastCalledWith(21, {
+      title: 'Sand door',
+      version: 3,
+      due_on: null,
+      assignee_ids: ['me'],
+    });
+    expect(host.textContent).toContain('Will');
+    await click('Edit "Sand door"');
+    api.getItem.mockResolvedValueOnce({ ...todoThread, children: [] });
+    await click('Archive');
+    expect(api.updateItem).toHaveBeenLastCalledWith(21, { status: 'archived', version: 4 });
+    expect(host.textContent).not.toContain('Sand door');
+  } finally {
+    close();
+  }
+});
+
+it('shows the latest to-do subtask and a message after a conflict', async () => {
+  const { host, click, close } = await openTodo();
+  try {
+    await click('Edit "Sand"');
+    api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+    api.getItem.mockResolvedValueOnce({ ...todoThread, children: [{ ...step, title: 'New wording', version: 4 }] });
+    await click('Save');
+    expect(host.querySelector('[aria-label="Subtask title"]')).toBeNull();
+    expect(host.textContent).toContain('New wording');
+    expect(host.querySelector('[role=status]')?.textContent).toContain('This subtask changed somewhere else');
+  } finally {
+    close();
+  }
+});
+
+it.each(['archived', 'trashed'])('offers no subtask edit on a %s to-do', async (status) => {
+  const { host, close } = await openTodo(status);
+  try {
+    expect(host.querySelector('[aria-label="Subtask Sand"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label=\'Edit "Sand"\']')).toBeNull();
+  } finally {
+    close();
   }
 });

@@ -7,7 +7,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../../core/api/client';
-import type { Board, Card, Item } from './types';
+import type { Board, Card, Item, Person } from './types';
 
 const api = vi.hoisted(() => ({
   updateCard: vi.fn(),
@@ -31,6 +31,12 @@ const api = vi.hoisted(() => ({
   updateItem: vi.fn(),
 }));
 vi.mock('./api', () => api);
+const team = [
+  { id: 1, kind: 'me', name: 'Will' },
+  { id: 2, kind: 'person', name: 'Sam' },
+];
+const peopleState = vi.hoisted(() => ({ people: [] as unknown[], reload: vi.fn() }));
+vi.mock('./ProjectsShell', () => ({ usePeople: () => peopleState }));
 
 import { CardSheet } from './CardSheet';
 
@@ -69,6 +75,8 @@ let root: ReturnType<typeof createRoot>;
 let onClose: ReturnType<typeof vi.fn<() => void>>;
 
 beforeEach(async () => {
+  peopleState.people = team;
+  peopleState.reload.mockReset();
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   api.updateCard.mockReset();
   api.moveCard.mockReset();
@@ -187,6 +195,7 @@ describe('CardSheet subtasks', () => {
     });
     expect(host.querySelector('[aria-label="0 of 1 subtasks done"]')).not.toBeNull();
     const make = host.querySelector<HTMLButtonElement>('button[aria-label=\'Make "Order grout" a card\']')!;
+    expect(make.classList.contains('hidden')).toBe(false);
     await act(async () => {
       make.click();
     });
@@ -218,15 +227,25 @@ describe('CardSheet subtasks', () => {
 });
 
 describe('CardSheet named checklists', () => {
-  const openThread = async (reload: () => Promise<null> = async () => null) => {
+  const flat = { id: 23, title: 'Flat task', parent_id: null, completed: false, version: 7, assignees: [] };
+  const pat: Person = { id: 5, name: 'Pat', kind: 'person', color: '', status: 'archived' };
+  const openThread = async (reload: () => Promise<null> = async () => null, primeAssignees: Person[] = [pat]) => {
     api.cardThread.mockResolvedValue({
       comments: [],
       boosts: [],
       checklists: [{ id: 20, title: 'Preparation', version: 3 }],
       subtasks: [
-        { id: 21, title: 'Sand', parent_id: 20, completed: true },
-        { id: 22, title: 'Prime', parent_id: 20, completed: false },
-        { id: 23, title: 'Flat task', parent_id: null, completed: false },
+        { id: 21, title: 'Sand', version: 1, assignees: [], parent_id: 20, completed: true },
+        {
+          id: 22,
+          title: 'Prime',
+          version: 2,
+          due_on: '2026-11-02',
+          assignees: primeAssignees,
+          parent_id: 20,
+          completed: false,
+        },
+        flat,
       ],
     });
     api.createItem.mockReset().mockResolvedValue({});
@@ -248,6 +267,162 @@ describe('CardSheet named checklists', () => {
       input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
   };
+
+  const editStep = async (name: string) => {
+    const edit = host.querySelector<HTMLButtonElement>(`[aria-label='Edit "${name}"']`)!;
+    expect(edit.classList.contains('hidden')).toBe(false);
+    await act(async () => edit.click());
+    return host.querySelector<HTMLInputElement>('[aria-label="Subtask title"]')!;
+  };
+  const action = async (name: string) => {
+    const form = host.querySelector('[aria-label="Subtask title"]')!.closest('form')!;
+    await act(async () => [...form.querySelectorAll('button')].find((b) => b.textContent === name)!.click());
+  };
+
+  it('renames a named checklist step without resubmitting an archived assignee', async () => {
+    const reload = vi.fn(async () => null);
+    await openThread(reload);
+    const row = host.querySelector('[aria-label="Subtask Prime"]')!.closest('li')!;
+    expect(row.textContent).toContain('Pat');
+    expect(row.textContent).toContain('Mon, Nov 2');
+    const title = await editStep('Prime');
+    await type(title, 'Prime door');
+    api.cardThread.mockClear();
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(22, { title: 'Prime door', version: 2, due_on: '2026-11-02' });
+    expect(api.cardThread).toHaveBeenCalledWith(1);
+    expect(reload).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="Subtask title"]')).toBeNull();
+  });
+
+  it('assigns people and sets the due date on a flat step', async () => {
+    await openThread();
+    const form = (await editStep('Flat task')).closest('form')!;
+    for (const input of form.querySelectorAll<HTMLInputElement>('input[type=checkbox]'))
+      await act(async () => input.click());
+    await type(form.querySelector<HTMLInputElement>('[aria-label="Due date"]')!, '2026-11-05');
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(23, {
+      title: 'Flat task',
+      version: 7,
+      due_on: '2026-11-05',
+      assignee_ids: ['me', 2],
+    });
+  });
+
+  it('drops an archived assignee when someone else is ticked', async () => {
+    await openThread();
+    const form = (await editStep('Prime')).closest('form')!;
+    const sam = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Sam')!.querySelector('input')!;
+    await act(async () => sam.click());
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(22, {
+      title: 'Prime',
+      version: 2,
+      due_on: '2026-11-02',
+      assignee_ids: [2],
+    });
+  });
+
+  it('offers Me when only AI tools are listed', async () => {
+    peopleState.people = [{ id: 9, kind: 'ai', name: 'Claude' }];
+    await openThread();
+    const form = (await editStep('Flat task')).closest('form')!;
+    const names = [...form.querySelectorAll('label')].map((l) => l.textContent);
+    expect(names).toEqual(['Claude', 'Me', 'Due date']);
+    const me = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Me')!.querySelector('input')!;
+    await act(async () => me.click());
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(23, {
+      title: 'Flat task',
+      version: 7,
+      due_on: null,
+      assignee_ids: ['me'],
+    });
+  });
+
+  it('keeps an active assignee the cached people list does not have yet', async () => {
+    await openThread(undefined, [{ id: 7, name: 'Lee', kind: 'person', color: '', status: 'active' }, pat]);
+    const form = (await editStep('Prime')).closest('form')!;
+    const sam = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Sam')!.querySelector('input')!;
+    await act(async () => sam.click());
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(22, {
+      title: 'Prime',
+      version: 2,
+      due_on: '2026-11-02',
+      assignee_ids: [7, 2],
+    });
+  });
+
+  it('clears an archived assignee and the due date', async () => {
+    await openThread();
+    const form = (await editStep('Prime')).closest('form')!;
+    const box = [...form.querySelectorAll('label')].find((l) => l.textContent === 'Pat')!.querySelector('input')!;
+    expect(box.checked).toBe(true);
+    await act(async () => box.click());
+    await type(form.querySelector<HTMLInputElement>('[aria-label="Due date"]')!, '');
+    await action('Save');
+    expect(api.updateItem).toHaveBeenCalledWith(22, { title: 'Prime', version: 2, due_on: null, assignee_ids: [] });
+  });
+
+  it('keeps a failed edit open, disables blank saves and discards on cancel', async () => {
+    await openThread();
+    const title = await editStep('Prime');
+    await type(title, '  ');
+    expect(title.closest('form')!.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+    await type(title, 'First coat');
+    api.updateItem.mockRejectedValueOnce(new Error('Offline'));
+    await action('Save');
+    expect(title.closest('form')!.querySelector('[role=alert]')?.textContent).toBe('Offline');
+    expect(title.value).toBe('First coat');
+    await action('Cancel');
+    expect((await editStep('Prime')).value).toBe('Prime');
+    expect(api.updateItem).toHaveBeenCalledTimes(1);
+  });
+
+  it('archives without confirmation and refreshes the board and thread', async () => {
+    const reload = vi.fn(async () => null);
+    await openThread(reload);
+    await editStep('Prime');
+    api.cardThread.mockResolvedValueOnce({ comments: [], boosts: [], checklists: [], subtasks: [] });
+    await action('Archive');
+    expect(api.updateItem).toHaveBeenCalledWith(22, { status: 'archived', version: 2 });
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(host.textContent).not.toContain('Prime');
+  });
+
+  it.each(['Save', 'Archive'])(
+    '%s uses the opening version after a refresh and reports a conflict even if the step disappears',
+    async (name) => {
+      const reload = vi.fn(async () => null);
+      await openThread(reload);
+      const title = await editStep('Flat task');
+      await type(title, 'My edit');
+      const latest = { ...flat, title: 'Latest', version: 8 };
+      api.cardThread.mockResolvedValueOnce({ comments: [], boosts: [], checklists: [], subtasks: [latest] });
+      api.completeItem.mockResolvedValueOnce({});
+      await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Subtask Prime"]')!.click());
+      expect(title.value).toBe('My edit');
+      reload.mockClear();
+      api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+      api.cardThread.mockResolvedValueOnce({
+        comments: [],
+        boosts: [],
+        checklists: [],
+        subtasks: name === 'Save' ? [latest] : [],
+      });
+      await action(name);
+      expect(api.updateItem).toHaveBeenCalledWith(
+        23,
+        name === 'Save' ? { title: 'My edit', version: 7, due_on: null } : { status: 'archived', version: 7 },
+      );
+      expect(host.querySelector('[aria-label="Subtask title"]')).toBeNull();
+      expect(host.querySelectorAll('[aria-label="Subtask Latest"]')).toHaveLength(name === 'Save' ? 1 : 0);
+      expect(host.querySelector('[role=alert]')?.textContent).toContain('This subtask changed somewhere else');
+      expect(reload).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('groups named and flat steps with separate progress, and hides checked steps across lists', async () => {
     await openThread();
@@ -373,7 +548,7 @@ describe('CardSheet named checklists', () => {
       comments: [],
       boosts: [],
       checklists: [{ id: 20, title: 'Prep (AI)', version: 4 }],
-      subtasks: [{ id: 22, title: 'Prime', parent_id: 20, completed: false }],
+      subtasks: [{ id: 22, title: 'Prime', version: 3, assignees: [], parent_id: 20, completed: false }],
     });
     api.completeItem.mockResolvedValueOnce({});
     await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Subtask Prime"]')!.click());
@@ -394,6 +569,8 @@ describe('CardSheet named checklists', () => {
     });
     expect(host.querySelector('section[aria-label="Preparation"]')).not.toBeNull();
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Add checklist')).toBe(false);
+    expect(host.querySelector('li button[aria-label^="Edit "]')).toBeNull();
+    expect(host.querySelector('li button[aria-label^="Make "]')).toBeNull();
     expect(host.querySelector('[aria-label="New subtask"]')).toBeNull();
     expect(host.querySelector('[aria-label="New subtask in Preparation"]')).toBeNull();
   });

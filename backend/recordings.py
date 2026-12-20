@@ -428,14 +428,14 @@ def _defaults(conn, list_id: int, kind: str, cols: dict) -> None:
 
 def _people(list_id: int) -> dict[int, dict]:
     return {
-        r["id"]: {"id": r["id"], "name": r["name"], "kind": r["kind"], "color": r["color"]}
-        for r in db.get_db().execute("SELECT id, name, kind, color FROM people WHERE list_id = ?", (list_id,))
+        r["id"]: {"id": r["id"], "name": r["name"], "kind": r["kind"], "color": r["color"], "status": r["status"]}
+        for r in db.get_db().execute("SELECT id, name, kind, color, status FROM people WHERE list_id = ?", (list_id,))
     }
 
 
 def _shape(row, who: dict[int, dict]) -> dict:
     """A recording as the app and the agent see it: people as {id, name, kind,
-    color}, `data` unpacked onto it."""
+    color, status}, `data` unpacked onto it."""
     rec = dict(row)
     data = json.loads(rec.pop("data") or "{}")
     ids = json.loads(rec.pop("assignee_ids") or "[]")
