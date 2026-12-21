@@ -11,6 +11,7 @@ import {
   offerUndo,
   todoBody,
   todoDraft,
+  todoForm,
   todoKey,
   todoPayload,
   type TodoForm,
@@ -119,16 +120,21 @@ function EditTodo({ todo, projects, contexts, onClose, onSaved }: Props & { todo
   // server has made the next repeat would reach only the finished one.
   const [locked, setLocked] = useState(false);
 
-  const closed = () => {
+  const closed = (saved?: Todo) => {
+    // A new project or context left unnamed goes back to the saved one: the triage card
+    // shares this draft, and would otherwise show no project and ignore every reload.
+    if (saved) d.edit({ project: todoForm(saved).project, context: todoForm(saved).context });
     if (wrote.current) onSaved();
     onClose();
   };
   /** Close, ×, Escape, the backdrop. Status, held until now, goes with whatever is unsaved. */
   const close = async () => {
+    // A completion is on its way: Escape or the backdrop must not hide its refusal.
+    if (locked) return;
     const completing = d.draft.status === 'done' && d.latest.status !== 'done';
     if (completing) setLocked(true);
     const saved = await d.close();
-    if (saved) closed();
+    if (saved) closed(saved);
     else setLocked(false);
   };
   /** Done: everything else is saved first, so the next repeat is made from the final row; a
@@ -144,7 +150,7 @@ function EditTodo({ todo, projects, contexts, onClose, onSaved }: Props & { todo
           offerUndo({ status: 'done' }, next, latest);
           return next;
         })));
-    if (ok) closed();
+    if (ok) closed(saved);
     else setLocked(false);
   };
   useEscape(() => void close());

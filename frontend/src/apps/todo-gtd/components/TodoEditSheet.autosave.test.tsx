@@ -26,8 +26,9 @@ import { ApiError } from '../../../core/api/client';
 import { TodoEditSheet } from './TodoEditSheet';
 import { TriageCard } from './TriageCard';
 import { saveTriageLayout } from '../triageLayout';
-import { resetUndoQueue, takeAll } from '../undoQueue';
-import type { Todo } from '../types';
+import { undoAll, undoOne } from '../hooks';
+import { queueUndo, resetUndoQueue, takeAll } from '../undoQueue';
+import type { Todo, TodoProject } from '../types';
 
 const TODO: Todo = {
   id: 7,
@@ -77,22 +78,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function sheet(todo: Partial<Todo> = {}) {
+function sheet(todo: Partial<Todo> = {}, contexts = ['@calls']) {
   return (
-    <TodoEditSheet
-      todo={{ ...TODO, ...todo }}
-      projects={[]}
-      contexts={['@calls']}
-      onClose={onClose}
-      onSaved={onSaved}
-    />
+    <TodoEditSheet todo={{ ...TODO, ...todo }} projects={[]} contexts={contexts} onClose={onClose} onSaved={onSaved} />
   );
 }
 
-function render(todo: Partial<Todo> = {}) {
+function render(todo: Partial<Todo> = {}, contexts?: string[]) {
   stored = { ...TODO, ...todo };
   act(() => {
-    root.render(sheet(todo));
+    root.render(sheet(todo, contexts));
   });
 }
 
@@ -248,6 +243,22 @@ describe('Done', () => {
     expect(takeAll()).toEqual([]);
   });
 
+  it.each([
+    ['Escape', 'escape'],
+    ['the backdrop', 'backdrop'],
+  ])('keeps the sheet open on %s during Done, so a refusal is shown', async (_label, how) => {
+    const slow = deferred();
+    render();
+    await press('Done ✓');
+    await act(async () => {
+      if (how === 'escape') window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      else container.firstElementChild!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    await slow.refuse(new ApiError(400, null, 'cannot complete'));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('cannot complete');
+  });
+
   it('completes nothing when an edit before it is refused (a date, or every 0 days)', async () => {
     updateTodoMock.mockImplementation(async (_id: number, fields: Partial<Todo>) => {
       if (fields.due_date || fields.repeat === 'every:0') throw new ApiError(400, null, 'refused');
@@ -265,6 +276,87 @@ describe('Done', () => {
     await press('Done ✓');
     expect(sent().some((f) => f.status === 'done')).toBe(false);
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('Undo and Back', () => {
+  /** Undo clicked in the pill. Not awaited: it may wait its turn behind a slow save. */
+  const undo = async (key: number) => {
+    await act(async () => {
+      void undoOne(key);
+    });
+    await act(async () => {});
+  };
+  const status = () => field<HTMLSelectElement>('tgtd-status').value;
+
+  it('waits for a slow notes save, then the sheet shows the status Undo put back', async () => {
+    const { key } = queueUndo(TODO); // completed from its row
+    render({ status: 'done' });
+    const slow = deferred();
+    setValue(field<HTMLTextAreaElement>('tgtd-notes'), 'ask about the boiler');
+    leave(field('tgtd-notes'));
+    await act(async () => {}); // the notes write is out
+    await undo(key);
+    expect(sent()).toEqual([{ notes: 'ask about the boiler' }]); // Undo waits its turn
+
+    await slow.land();
+    await act(async () => {});
+    expect(sent()).toEqual([{ notes: 'ask about the boiler' }, { status: 'next_action' }]);
+    expect(status()).toBe('next_action');
+    expect(button('Done ✓')).toBeTruthy();
+  });
+
+  it('Undo all reaches the open todo and the sheet shows it', async () => {
+    queueUndo(TODO);
+    queueUndo({ ...TODO, id: 9, title: 'Water the plants' });
+    render({ status: 'done' });
+    await act(async () => undoAll());
+    expect(updateTodoMock.mock.calls.map((c) => c[0]).sort()).toEqual([7, 9]);
+    expect(status()).toBe('next_action');
+  });
+
+  it('Back during a slow completion still offers Undo when it lands', async () => {
+    const slow = deferred();
+    render();
+    await press('Done ✓');
+    act(() => root.render(<></>));
+    await slow.land();
+    await act(async () => {});
+    expect(sent()).toEqual([{ status: 'done' }]);
+    expect(takeAll().map((e) => e.restore)).toEqual([{ status: 'next_action' }]);
+  });
+
+  it("Back after changing a filed todo's context withdraws the old Undo", async () => {
+    queueUndo({ ...TODO, status: 'inbox', context: '' }, 'filed'); // filed from triage
+    render({}, ['@calls', '@home']);
+    setValue(field<HTMLSelectElement>('tgtd-context'), '1');
+    act(() => root.render(<></>));
+    await act(async () => {});
+    expect(sent()).toEqual([{ context: '@home' }]);
+    expect(takeAll()).toEqual([]);
+  });
+
+  it('Undo, then Done again, completes it again with a new Undo', async () => {
+    const { key } = queueUndo(TODO);
+    render({ status: 'done' });
+    await undo(key);
+    expect(status()).toBe('next_action');
+    await press('Done ✓');
+    expect(sent()).toEqual([{ status: 'next_action' }, { status: 'done' }]);
+    expect(takeAll().map((e) => e.restore)).toEqual([{ status: 'next_action' }]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Undo of a filing, then a new context and status, offers Undo back to the inbox', async () => {
+    const { key } = queueUndo({ ...TODO, status: 'inbox', context: '' }, 'filed');
+    render({}, ['@calls', '@home']);
+    await undo(key);
+    expect(status()).toBe('inbox');
+    setValue(field<HTMLSelectElement>('tgtd-context'), '1');
+    setValue(field<HTMLSelectElement>('tgtd-status'), 'waiting_for');
+    await press('Close');
+    expect(sent()).toEqual([{ status: 'inbox', context: '' }, { context: '@home' }, { status: 'waiting_for' }]);
+    expect(takeAll().map((e) => [e.kind, e.restore])).toEqual([['filed', { status: 'inbox', context: '' }]]);
   });
 });
 
@@ -321,6 +413,33 @@ describe('the triage card and the sheet share one draft', () => {
     await press('Close');
     expect(sent()).toEqual([{ notes: 'a very long note' }, { notes: 'a short note' }]);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the card on the saved project when the sheet closes with a new project unnamed', async () => {
+    const projects = [{ id: 3, name: 'House' }] as TodoProject[];
+    const filed = { ...INBOX, project_id: 3 };
+    stored = filed;
+    const both = (withSheet: boolean) => (
+      <>
+        <TriageCard
+          todo={filed}
+          projects={projects}
+          contexts={[]}
+          onProcessed={onProcessed}
+          onChanged={onChanged}
+          onEdit={onEdit}
+        />
+        {withSheet && (
+          <TodoEditSheet todo={filed} projects={projects} contexts={[]} onClose={onClose} onSaved={onSaved} />
+        )}
+      </>
+    );
+    act(() => root.render(both(true)));
+    setValue(field<HTMLSelectElement>('tgtd-project'), '__new__');
+    await press('Close');
+    act(() => root.render(both(false)));
+    expect(updateTodoMock).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!.value).toBe('3');
   });
 
   it('still edits and files from the card after the sheet closes, before the inbox reloads', async () => {

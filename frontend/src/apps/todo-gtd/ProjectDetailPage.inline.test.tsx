@@ -415,6 +415,26 @@ describe('ProjectDetailPage — inline notes edit', () => {
     expect(notesTrigger().textContent).toBe('kept too');
   });
 
+  it('discards a refused notes edit on a second Escape', async () => {
+    listProjectsMock.mockResolvedValue([project({ notes: 'keep me' })]);
+    updateProjectMock.mockRejectedValue(new ApiError(400, 'Notes too long', 'API error 400'));
+    await render();
+
+    act(() => notesTrigger().click());
+    setValue(notesEditor()!, 'far too long');
+    press(notesEditor()!, 'Escape');
+    await settle();
+    await settle();
+    expect(alertText()).toBe('Notes too long');
+    expect(notesEditor()).not.toBeNull();
+
+    press(notesEditor()!, 'Escape');
+    await settle();
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+    expect(notesEditor()).toBeNull();
+    expect(notesTrigger().textContent).toBe('keep me');
+  });
+
   it('saves notes after a typing pause and stays open', async () => {
     vi.useFakeTimers();
     try {

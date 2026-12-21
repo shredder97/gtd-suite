@@ -256,8 +256,9 @@ function Editor<R extends object>({
           e.stopPropagation();
           if (e.key === 'Escape') {
             e.preventDefault();
-            // A title's Escape abandons the edit; a body's saves it and closes.
-            void finish(!commitsOnEnter, true);
+            // A title's Escape abandons the edit; a body's saves it and closes, unless its
+            // save was refused: then Escape is the way out, abandoning the refused value.
+            void finish(!commitsOnEnter && d.status !== 'error', true);
           } else if (e.key === 'Enter' && !e.shiftKey) {
             // Shift+Enter stays the newline escape hatch. (The Enter that COMMITS an IME
             // candidate reaches this handler too — the guard above stops it saving a
