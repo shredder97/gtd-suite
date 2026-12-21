@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { ConflictNote } from '../../shared/autosave/ConflictNote';
 import { SaveStatus } from '../../shared/autosave/SaveStatus';
 import { useDraft } from '../../shared/autosave/useDraft';
@@ -15,16 +15,24 @@ interface RowProps {
   onChanged: (archived: boolean) => void;
   /** Which drafts a check-off on the card or to-do saves first (`flushDrafts`). */
   group: string;
+  /** While the form is open, its Close without saving is here: archiving the checklist calls it. */
+  discards?: Set<() => void>;
   extra?: ReactNode;
 }
 
-export function SubtaskRow({ step, readOnly, onToggle, onChanged, group, extra }: RowProps) {
+export function SubtaskRow({ step, readOnly, onToggle, onChanged, group, discards, extra }: RowProps) {
   // The step as it was when the form opened: its version is the one each save names first.
   const [opened, setOpened] = useState<Item | null>(null);
   if (opened && !readOnly)
     return (
       <li>
-        <SubtaskForm step={opened} group={group} close={() => setOpened(null)} onChanged={onChanged} />
+        <SubtaskForm
+          step={opened}
+          group={group}
+          discards={discards}
+          close={() => setOpened(null)}
+          onChanged={onChanged}
+        />
       </li>
     );
   return (
@@ -71,39 +79,39 @@ interface StepForm {
 function SubtaskForm({
   step,
   group,
+  discards,
   close,
   onChanged,
-}: Pick<RowProps, 'step' | 'onChanged' | 'group'> & { close: () => void }) {
+}: Pick<RowProps, 'step' | 'onChanged' | 'group' | 'discards'> & { close: () => void }) {
   const { people } = usePeople();
-  const wrote = useRef(false);
-  // Archived people can still appear on a step. Allow removal, but don't resubmit
-  // them: only active people can be assigned by the API. Each assignee says its own status.
-  // The people as opened send nothing, so taking off only an archived one still sends [];
-  // once a box is ticked or unticked they always send, so putting them back is saved too.
-  const picked = useRef(false);
-  const archived = new Set(step.assignees.filter((p) => p.status === 'archived').map(personId));
   const original = step.assignees.map(personId);
   const d = useDraft<Item, StepForm>(`step:${step.id}`, {
     record: step,
     open: (r) => ({ title: r.title, due_on: r.due_on ?? '', assignee_ids: r.assignees.map(personId) }),
-    payload: (f) => ({
-      title: f.title.trim() || undefined,
-      due_on: f.due_on || null,
-      assignee_ids:
-        !picked.current && JSON.stringify(f.assignee_ids) === JSON.stringify(original)
-          ? undefined
-          : f.assignee_ids.filter((id) => !archived.has(id)),
-    }),
-    write: (fields, latest) => updateItem(latest.id, { ...fields, version: latest.version }),
+    // The people are always the whole list, archived ones included, so taking off only an
+    // archived one still differs from what is saved.
+    payload: (f) => ({ title: f.title.trim() || undefined, due_on: f.due_on || null, assignee_ids: f.assignee_ids }),
+    write: (fields, latest) => {
+      // Archived people can still be on a step; only active ones can be assigned, so they are
+      // never sent again. Each assignee says its own status.
+      const archived = new Set(
+        [...step.assignees, ...latest.assignees].filter((p) => p.status === 'archived').map(personId),
+      );
+      const ids = fields.assignee_ids as StepForm['assignee_ids'] | undefined;
+      const sent = ids ? { ...fields, assignee_ids: ids.filter((id) => !archived.has(id)) } : fields;
+      return updateItem(latest.id, { ...sent, version: latest.version });
+    },
     reload: async (latest) => (await getItem(latest.id)).recording,
     text: () => ['title'],
     // The server names each person by id (and drops an archived one): show what it kept.
     settle: (_, sent) => ('assignee_ids' in sent ? ['assignee_ids'] : []),
     group,
-    onSaved: () => {
-      wrote.current = true;
-    },
   });
+  const { discard } = d;
+  useEffect(() => {
+    discards?.add(discard);
+    return () => void discards?.delete(discard);
+  }, [discards, discard]);
   const choices: { id: number | 'me'; name: string }[] = people.map((p) => ({ id: personId(p), name: p.name }));
   if (!choices.some((c) => c.id === 'me') && !original.includes('me')) choices.push({ id: 'me', name: 'Me' });
   for (const p of step.assignees) {
@@ -111,16 +119,20 @@ function SubtaskForm({
   }
   const ids = d.draft.assignee_ids;
 
-  const done = (archivedNow: boolean) => {
+  // `latest`: what is saved now (null: not known). Anything newer than the row's copy, ours or
+  // theirs taken in (Use theirs), refreshes the row.
+  const done = (archivedNow: boolean, latest: Item | null) => {
     close();
-    if (wrote.current || archivedNow) onChanged(archivedNow);
+    if (archivedNow || latest !== step) onChanged(archivedNow);
   };
   const finish = async () => {
-    if (await d.close()) done(false);
+    const saved = await d.close();
+    if (saved) done(false, saved);
   };
   const archive = async () => {
     if (!(await d.close())) return;
-    if (await d.run((latest) => updateItem(latest.id, { status: 'archived', version: latest.version }))) done(true);
+    if (await d.run((latest) => updateItem(latest.id, { status: 'archived', version: latest.version })))
+      done(true, null);
   };
   return (
     <form
@@ -147,7 +159,6 @@ function SubtaskForm({
                 className="bc-checkbox"
                 checked={ids.includes(id)}
                 onChange={(e) => {
-                  picked.current = true;
                   d.edit({ assignee_ids: e.target.checked ? [...ids, id] : ids.filter((i) => i !== id) });
                   void d.save('assignee_ids');
                 }}
@@ -179,7 +190,7 @@ function SubtaskForm({
             onRetry={d.retry ? () => void d.save() : undefined}
             onDiscard={() => {
               d.discard();
-              done(false);
+              done(false, null);
             }}
           />
           <button type="button" className="bc-btn bc-btn-sm ml-auto" onClick={() => void archive()}>

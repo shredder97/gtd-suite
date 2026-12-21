@@ -41,6 +41,7 @@ const peopleState = vi.hoisted(() => ({ people: [] as unknown[], reload: vi.fn()
 vi.mock('./ProjectsShell', () => ({ usePeople: () => peopleState }));
 
 import { CardSheet } from './CardSheet';
+import { CardTableView } from './CardTableView';
 
 const CARD: Card = {
   id: 1,
@@ -499,6 +500,120 @@ describe('CardSheet named checklists', () => {
     expect(host.querySelector('[aria-live]')?.textContent).toContain('It changed somewhere else');
   });
 
+  it('Close keeps the sheet open while a subtask edit cannot be saved', async () => {
+    await openThread();
+    await type(await editStep('Flat task'), 'My edit');
+    api.updateItem.mockRejectedValueOnce(new ApiError(422, null, 'Too long.'));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    expect(api.updateItem).toHaveBeenCalledWith(23, { title: 'My edit', version: 7 });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('A subtask or checklist edit isn’t saved yet');
+  });
+
+  it('the table does not complete a card whose subtask edit was left unsaved', async () => {
+    await openThread();
+    await type(await editStep('Flat task'), 'My edit');
+    api.updateItem.mockRejectedValueOnce(new ApiError(422, null, 'Too long.'));
+    // The sheet goes without its Close (the page changed): the failed edit is left behind.
+    act(() => root.unmount());
+    await act(() => new Promise((r) => setTimeout(r)));
+    root = createRoot(host);
+    const setError = vi.fn();
+    await act(async () =>
+      root.render(
+        <CardTableView
+          board={BOARD}
+          cards={[CARD]}
+          today="2026-12-21"
+          onOpen={() => {}}
+          reload={async () => null}
+          setError={setError}
+        />,
+      ),
+    );
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Done: T"]')!.click());
+    expect(api.updateCard).not.toHaveBeenCalled();
+    expect(setError).toHaveBeenCalledWith(expect.stringContaining('isn’t saved yet'));
+  });
+
+  it('takes in a person assigned meanwhile, and the next pick keeps them', async () => {
+    await openThread();
+    const title = await editStep('Flat task');
+    const form = title.closest('form')!;
+    const box = (name: string) =>
+      [...form.querySelectorAll('label')].find((l) => l.textContent === name)!.querySelector('input')!;
+    await type(title, 'My edit');
+    // The title's save meets Sam, assigned somewhere else: the reload shows him, and it goes again.
+    api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+    api.getItem.mockResolvedValueOnce({ recording: { ...flat, version: 8, assignees: [team[1]] } });
+    api.updateItem.mockResolvedValueOnce({ ...flat, title: 'My edit', version: 9, assignees: [team[1]] });
+    await act(async () => title.blur());
+    expect(box('Sam').checked).toBe(true);
+    await act(async () => box('Will').click());
+    expect(api.updateItem.mock.calls).toEqual([
+      [23, { title: 'My edit', version: 7 }],
+      [23, { title: 'My edit', version: 8 }],
+      [23, { assignee_ids: [2, 'me'], version: 9 }],
+    ]);
+  });
+
+  it.each(['Close', 'Archive'])('%s names the version the step opened at, after a refresh', async (name) => {
+    await openThread();
+    const title = await editStep('Flat task');
+    if (name === 'Close') await type(title, 'My edit');
+    // Adding a subtask refreshes the thread, with the step at version 8 (an agent's edit).
+    api.cardThread.mockResolvedValueOnce({
+      comments: [],
+      boosts: [],
+      checklists: [],
+      subtasks: [{ ...flat, title: 'Latest', version: 8 }],
+    });
+    const add = host.querySelector<HTMLInputElement>('section[aria-label="Subtasks"] [aria-label="New subtask"]')!;
+    await type(add, 'Wash');
+    await submit(add);
+    expect(host.querySelector('section[aria-label="Preparation"]')).toBeNull();
+    api.updateItem.mockClear();
+    await action(name);
+    expect(api.updateItem.mock.calls[0]).toEqual([
+      23,
+      name === 'Close' ? { title: 'My edit', version: 7 } : { status: 'archived', version: 7 },
+    ]);
+  });
+
+  it('Use theirs, then Close, shows their subtask in the row', async () => {
+    await openThread();
+    const title = await editStep('Flat task');
+    await type(title, 'My edit');
+    api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+    api.getItem.mockResolvedValueOnce({ recording: { ...flat, title: 'Latest', version: 8 } });
+    await action('Close');
+    expect(title.value).toBe('My edit');
+    api.cardThread.mockResolvedValueOnce({
+      comments: [],
+      boosts: [],
+      checklists: [],
+      subtasks: [{ ...flat, title: 'Latest', version: 8 }],
+    });
+    await act(async () => button('Use theirs').click());
+    await action('Close');
+    expect(host.querySelector('[aria-label="Subtask title"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Subtask Latest"]')).not.toBeNull();
+  });
+
+  it('a refused new label stays in its box, and the next one is sent without it', async () => {
+    const box = host.querySelector<HTMLInputElement>('[aria-label="New label"]')!;
+    api.updateCard.mockRejectedValueOnce(new ApiError(422, null, 'Label not found: 99'));
+    await type(box, '99');
+    await submit(box);
+    expect(api.updateCard).toHaveBeenCalledWith(1, { labels: ['99'], version: 1 });
+    expect(box.value).toBe('99');
+    api.updateCard.mockResolvedValueOnce({ ...CARD, labels: [{ id: 3, name: 'Urgent', color: 'red' }], version: 2 });
+    await type(box, 'Urgent');
+    await submit(box);
+    expect(api.updateCard).toHaveBeenLastCalledWith(1, { labels: ['Urgent'], version: 1 });
+    expect(box.value).toBe('');
+  });
+
   it('groups named and flat steps with separate progress, and hides checked steps across lists', async () => {
     await openThread();
     const named = host.querySelector('section[aria-label="Preparation"]')!;
@@ -598,6 +713,24 @@ describe('CardSheet named checklists', () => {
     expect(api.updateItem).toHaveBeenCalledWith(20, { status: 'archived', version: 3 });
     expect(reload).toHaveBeenCalled();
     confirm.mockRestore();
+  });
+
+  it('archiving a checklist whose rename failed lets the card act again', async () => {
+    await openThread();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Rename Preparation"]')!.click());
+    api.updateItem.mockRejectedValueOnce(new ApiError(422, null, 'Failed'));
+    const name = host.querySelector<HTMLInputElement>('[aria-label="Checklist name"]')!;
+    await type(name, 'Ready');
+    await submit(name);
+    expect(host.querySelector('[aria-live]')?.textContent).toContain('Failed');
+    api.cardThread.mockResolvedValueOnce({ comments: [], boosts: [], checklists: [], subtasks: [flat] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await act(async () => button('Archive').click());
+    confirm.mockRestore();
+    expect(host.querySelector('section[aria-label="Preparation"]')).toBeNull();
+    api.moveCard.mockResolvedValueOnce({ ...CARD, column_id: 2, version: 2 });
+    await act(async () => button('Done').click());
+    expect(api.moveCard).toHaveBeenCalledWith(1, 2, undefined, undefined, 1);
   });
 
   it('keeps a stale rename open on a clash, and Use theirs shows the latest name', async () => {

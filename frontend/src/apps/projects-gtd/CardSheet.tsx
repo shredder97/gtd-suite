@@ -171,7 +171,17 @@ function CardTools({
 
 /** A checklist's name, being changed: saved on Enter, on leaving it and when it goes, naming
  *  the version it was opened at, so an agent's rename meanwhile is a conflict, not overwritten. */
-function RenameChecklist({ list, group, onDone }: { list: Item; group: string; onDone: () => void }) {
+function RenameChecklist({
+  list,
+  group,
+  discards,
+  onDone,
+}: {
+  list: Item;
+  group: string;
+  discards: Set<() => void>;
+  onDone: () => void;
+}) {
   // Pinned: a refresh while it is open must not freshen the version.
   const [opened] = useState(list);
   const d = useDraft<Item, { title: string }>(`checklist:${list.id}`, {
@@ -182,6 +192,11 @@ function RenameChecklist({ list, group, onDone }: { list: Item; group: string; o
     reload: async (latest) => (await getItem(latest.id)).recording,
     group,
   });
+  const { discard } = d;
+  useEffect(() => {
+    discards.add(discard);
+    return () => void discards.delete(discard);
+  }, [discards, discard]);
   const finish = async () => {
     if (await d.close()) onDone();
   };
@@ -255,10 +270,14 @@ function Checklist({
   /** A named checklist: it can be renamed. */
   list?: Item;
   onRenamed?: () => void;
-  archive?: () => Promise<boolean>;
+  /** `dropDrafts` runs once it is archived: what was being changed in it goes with it. */
+  archive?: (dropDrafts: () => void) => Promise<boolean>;
 }) {
   const [step, setStep] = useState('');
   const [editing, setEditing] = useState(false);
+  // The open rename's and subtask forms' Close without saving: an edit left in an archived
+  // checklist, failed, would otherwise hold every action on the card.
+  const [discards] = useState(() => new Set<() => void>());
   // One add at a time; the box clears only if it still holds what was sent.
   const adding = useRef(false);
   const done = steps.filter((s) => s.completed).length;
@@ -280,6 +299,7 @@ function Checklist({
           <RenameChecklist
             list={list}
             group={group}
+            discards={discards}
             onDone={() => {
               setEditing(false);
               onRenamed?.();
@@ -301,7 +321,7 @@ function Checklist({
             type="button"
             className="ml-auto text-xs text-bc-blue underline"
             onClick={() => {
-              if (confirm(`Archive "${title}" and its subtasks?`)) void archive();
+              if (confirm(`Archive "${title}" and its subtasks?`)) void archive(() => discards.forEach((f) => f()));
             }}
           >
             Archive
@@ -328,6 +348,7 @@ function Checklist({
             onToggle={() => void complete(s)}
             onChanged={onStepChanged}
             group={group}
+            discards={discards}
             extra={
               !archived && (
                 <button
@@ -442,9 +463,10 @@ function CardThread({
     );
   // Names the version it was read at, like the card's own fields: a stale archive never
   // goes over an agent's change (409). It shows the latest instead.
-  const archiveChecklist = async (list: Item) => {
+  const archiveChecklist = async (list: Item, dropDrafts: () => void) => {
     try {
       await updateItem(list.id, { status: 'archived', version: list.version });
+      dropDrafts();
       setError('');
       load();
       // The board's tile counts subtasks: an archived checklist's leave it.
@@ -545,7 +567,7 @@ function CardThread({
           group={group}
           list={list}
           onRenamed={load}
-          archive={() => archiveChecklist(list)}
+          archive={(dropDrafts) => archiveChecklist(list, dropDrafts)}
         />
       ))}
       {card.status === 'archived' ? null : addingChecklist ? (
@@ -684,7 +706,7 @@ function Assignees({
 
 /** The project's labels as toggles; typing a new name makes a new label. */
 function Labels({
-  on,
+  on: draft,
   board,
   disabled,
   onSave,
@@ -693,9 +715,14 @@ function Labels({
   on: (number | string)[];
   board: Board;
   disabled: boolean;
-  onSave: (ids: (number | string)[]) => void;
+  /** Resolves to true once saved. */
+  onSave: (ids: (number | string)[]) => Promise<boolean>;
 }) {
   const [name, setName] = useState('');
+  const sending = useRef(false);
+  // A name still in the draft was refused (a saved one comes back as an id): the next pick
+  // leaves it out. It stays in the box to be corrected.
+  const on = draft.filter((x) => typeof x === 'number');
   const all = board.labels ?? [];
   return (
     <div className="mt-4">
@@ -707,7 +734,7 @@ function Labels({
             type="button"
             disabled={disabled}
             aria-pressed={on.includes(l.id)}
-            onClick={() => onSave(on.includes(l.id) ? on.filter((i) => i !== l.id) : [...on, l.id])}
+            onClick={() => void onSave(on.includes(l.id) ? on.filter((i) => i !== l.id) : [...on, l.id])}
             className={`bc-c-${l.color} rounded px-2 py-0.5 text-sm font-semibold ${on.includes(l.id) ? 'text-white ring-2 ring-bc-ink' : 'text-white opacity-50'}`}
             style={{ background: 'var(--c)' }}
           >
@@ -718,10 +745,15 @@ function Labels({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (name.trim()) {
-                onSave([...on, name.trim()]);
-                setName('');
-              }
+              const sent = name.trim();
+              if (!sent || sending.current) return;
+              // Cleared only once it is made, and only if the box still holds it.
+              sending.current = true;
+              void onSave([...on, sent])
+                .then((ok) => ok && setName((now) => (now.trim() === sent ? '' : now)))
+                .finally(() => {
+                  sending.current = false;
+                });
             }}
           >
             <input
@@ -824,9 +856,13 @@ export function CardSheet({ card: opened, board, onClose, reload, buttons = [] }
   /** First save what is typed, then this action in turn. */
   const act = (action: (latest: Card) => Promise<Card>) => first(() => d.run(action));
 
+  // The subtasks' and checklists' drafts too: one left unsaved would hold every action on the
+  // card later, from the board as well.
   const close = async () => {
     if (busy.current) return;
-    if (await d.close()) onClose();
+    setNote('');
+    if (await flushDrafts(group)) onClose();
+    else if (await d.close()) setNote('A subtask or checklist edit isn’t saved yet. Finish it first.');
   };
   const closeRef = useRef(close);
   useEffect(() => {
@@ -1061,7 +1097,15 @@ export function CardSheet({ card: opened, board, onClose, reload, buttons = [] }
             </div>
           )}
 
-          <Labels on={form.labels} board={board} disabled={archived} onSave={(ids) => pick({ labels: ids })} />
+          <Labels
+            on={form.labels}
+            board={board}
+            disabled={archived}
+            onSave={(ids) => {
+              d.edit({ labels: ids });
+              return d.save('labels');
+            }}
+          />
 
           {!archived && (
             <details className="mt-4">

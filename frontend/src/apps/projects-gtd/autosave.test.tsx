@@ -7,13 +7,14 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../../core/api/client';
 import { resetDrafts } from '../../shared/autosave/useDraft';
-import type { Board, Column, Project } from './types';
+import type { Board, Column, DockEntry, Project } from './types';
 
 const api = vi.hoisted(() => ({
   createCard: vi.fn(),
   cardTemplates: vi.fn().mockResolvedValue([]),
   updateColumn: vi.fn(),
   updateBoard: vi.fn(),
+  setDock: vi.fn(),
 }));
 vi.mock('./api', () => api);
 vi.mock('./ProjectsShell', () => ({
@@ -23,6 +24,7 @@ vi.mock('./ProjectsShell', () => ({
 
 import { AddCard, CardLimit, ColumnName } from './BoardPage';
 import { DatesEditor } from './CheckinsPage';
+import { ToolsEditor } from './ProjectPage';
 
 const COLUMN = { id: 2, board_id: 1, name: 'Doing', position: 0, cards: [] } as unknown as Column;
 const BOARD = { id: 1, name: 'B', columns: [COLUMN] } as unknown as Board;
@@ -181,4 +183,37 @@ it("the project's dates travel as a pair, keep a refused end to correct, and Clo
   await submit(ends);
   expect(api.updateBoard).toHaveBeenLastCalledWith(1, { starts_on: '2026-12-01', ends_on: '2026-12-20' });
   expect(onDone).toHaveBeenCalledTimes(1);
+});
+
+const DOCK: DockEntry[] = [
+  { tool: 'message_board', title: 'Message Board', enabled: true },
+  { tool: 'vault', title: 'Docs', enabled: false },
+  { tool: 'chat', title: 'Chat', enabled: false },
+];
+const tools = (dock: DockEntry[]) => <ToolsEditor projectId={1} dock={dock} onSaved={() => {}} onClose={() => {}} />;
+const ticks = () => [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+
+it('Change tools opened again shows the dock as it is now, not as it was last saved', async () => {
+  api.setDock.mockImplementation(async (_id: number, dock: DockEntry[]) => dock);
+  await render(tools(DOCK));
+  await act(async () => ticks()[2].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, [DOCK[0], DOCK[1], { ...DOCK[2], enabled: true }]);
+  await act(async () => button('Close').click());
+  await render(null);
+  // Meanwhile the + tile turns Docs on.
+  const now = [DOCK[0], { ...DOCK[1], enabled: true }, { ...DOCK[2], enabled: true }];
+  await render(tools(now));
+  expect(ticks().map((t) => t.checked)).toEqual([true, true, true]);
+  await act(async () => ticks()[0].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, [{ ...DOCK[0], enabled: false }, now[1], now[2]]);
+});
+
+it('a blank tool name keeps the saved one, and the other changes still save', async () => {
+  api.setDock.mockImplementation(async (_id: number, dock: DockEntry[]) => dock);
+  await render(tools(DOCK));
+  const name = host.querySelector<HTMLInputElement>('[aria-label="Tool name"]')!;
+  await type(name, '  ');
+  await act(async () => ticks()[1].click());
+  expect(api.setDock).toHaveBeenCalledWith(1, [DOCK[0], { ...DOCK[1], enabled: true }, DOCK[2]]);
+  expect(name.value).toBe('Message Board');
 });

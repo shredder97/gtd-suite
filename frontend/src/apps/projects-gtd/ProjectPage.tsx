@@ -209,7 +209,7 @@ const PREVIEW: Record<Tool, (p: { project: Project }) => React.JSX.Element> = {
 
 /** The project's tools: on or off, renamed, in order (••• → Change tools, and the + tile). The
  *  whole list is one entry: a tick or a move saves at once, a name on leaving it. */
-function ToolsEditor({
+export function ToolsEditor({
   projectId,
   dock,
   onSaved,
@@ -222,14 +222,19 @@ function ToolsEditor({
 }) {
   // The dock as it was when the editor opened: it has no version, so each answer replaces it.
   const [opened] = useState(() => ({ dock }));
-  const d = useDraft<{ dock: DockEntry[] }, { dock: DockEntry[] }>(`dock:${projectId}`, {
+  // This opening's own draft (no key): without a version, a copy kept from an earlier opening
+  // could not tell it is older than the dock shown now, and would put back what changed since.
+  const d = useDraft<{ dock: DockEntry[] }, { dock: DockEntry[] }>(null, {
     record: opened,
     open: (r) => ({ dock: r.dock }),
-    // A blank name is not sent: the server needs one.
-    payload: (f) => ({
-      dock: f.dock.some((t) => !t.title.trim()) ? undefined : f.dock.map((t) => ({ ...t, title: t.title.trim() })),
-    }),
-    write: async (fields) => ({ dock: await setDock(projectId, fields.dock as DockEntry[]) }),
+    payload: (f) => ({ dock: f.dock.map((t) => ({ ...t, title: t.title.trim() })) }),
+    // A blank name keeps the one saved (the server needs one), and the answer shows it.
+    write: async (fields, latest) => {
+      const saved = (tool: Tool) => latest.dock.find((t) => t.tool === tool)?.title ?? '';
+      const next = (fields.dock as DockEntry[]).map((t) => (t.title ? t : { ...t, title: saved(t.tool) }));
+      return { dock: await setDock(projectId, next) };
+    },
+    settle: () => ['dock'],
     onSaved,
   });
   const draft = d.draft.dock;

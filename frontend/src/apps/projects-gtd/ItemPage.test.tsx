@@ -425,7 +425,7 @@ it('never saves onto a scheduled message that posted itself, until Try again, ev
   try {
     await again.click('Edit');
     expect(again.body().value).toBe('New text');
-    expect(again.host.textContent).toContain('This message was posted while you were editing');
+    expect(again.host.textContent).toContain('This message was posted, or put away, while you were editing');
     await again.click('Close');
     expect(api.updateItem).toHaveBeenCalledTimes(1);
     api.updateItem.mockResolvedValueOnce({ ...posted, body: 'New text', version: 4 });
@@ -434,4 +434,19 @@ it('never saves onto a scheduled message that posted itself, until Try again, ev
   } finally {
     again.close();
   }
+});
+
+it('never resends onto a scheduled message that posted and was then archived', async () => {
+  api.updateItem.mockClear();
+  const drafted = { ...message, status: 'drafted', post_at: '2026-12-30T09:00:00Z' };
+  const page = await openMessage(drafted);
+  await page.click('Edit');
+  await page.typeBody('New text');
+  // Leaving: the save meets the posted message, archived since (409), and nothing goes again.
+  api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+  api.getItem.mockResolvedValueOnce({ recording: { ...message, status: 'archived', post_at: null, version: 4 } });
+  page.close();
+  await act(() => new Promise((r) => setTimeout(r, 10)));
+  expect(api.updateItem).toHaveBeenCalledTimes(1);
+  expect(api.updateItem).toHaveBeenCalledWith(40, { body: 'New text', version: 2 });
 });

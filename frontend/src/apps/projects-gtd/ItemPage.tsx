@@ -254,8 +254,10 @@ interface ItemForm {
 const COLOURED: Item['type'][] = ['todolist', 'todolist_group', 'document', 'link'];
 const LINKED: Item['type'][] = ['link', 'door', 'schedule_entry'];
 
-/** The message `write` refuses with when a scheduled message posted itself while it was open. */
-const POSTED_MEANWHILE = 'This message was posted while you were editing. Try again to change the posted one.';
+/** The message `write` refuses with when a scheduled message stopped being a draft while it was
+ *  open: it posted itself (and may since be archived or trashed). */
+const POSTED_MEANWHILE =
+  'This message was posted, or put away, while you were editing. Try again to change it as it is now.';
 
 /** An action that found an edit here it could not save first. */
 const UNSAVED_FIRST = 'That wasn’t done: an edit here isn’t saved yet. Finish it first (Edit opens it again).';
@@ -287,7 +289,7 @@ function EditForm({ item, onClose }: { item: Item; onClose: () => void }) {
       ...(LINKED.includes(type) && { url: f.url.trim() || (type === 'schedule_entry' ? '' : undefined) }),
     }),
     write: async (fields, latest, opened) => {
-      if (opened.status === 'drafted' && latest.status === 'active' && !accepted.current)
+      if (opened.status === 'drafted' && latest.status !== 'drafted' && !accepted.current)
         throw new ApiError(422, null, POSTED_MEANWHILE);
       return updateItem(latest.id, { ...fields, version: latest.version });
     },

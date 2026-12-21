@@ -3,8 +3,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { apiErrorMessage } from '../../core/api/client';
+import { flushDrafts } from '../../shared/autosave/useDraft';
 import { Markdown } from '../notes-gtd/Markdown';
 import type { Boost, Item, Person, Project, Tool } from './types';
+
+/** Before an action from a list or the board that can complete a card or to-do: a repeating one
+ *  is copied from what is saved, so the open edits of each (`card:<id>`, `item:<id>`, their
+ *  subtasks too) are saved first. Throws, so the action is not done, when one can't be. */
+export async function savedFirst(...groups: string[]) {
+  const saved = await Promise.all(groups.map((g) => flushDrafts(g)));
+  if (!saved.every(Boolean)) throw new Error('That wasn’t done: an edit isn’t saved yet. Open it and finish it first.');
+}
 
 // ── Dates ─────────────────────────────────────────────────────────────────────
 

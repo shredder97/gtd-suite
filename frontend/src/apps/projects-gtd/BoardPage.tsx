@@ -49,7 +49,7 @@ import { AddWormhole, WormholeTarget } from './Wormholes';
 import { SelectionBar, toggleSelected } from './CardSelection';
 import { ProjectsShell, usePeople } from './ProjectsShell';
 import type { Board, Card, Column, Project } from './types';
-import { AvatarStack, ColorPicker, day, dueTone, Menu, Perma, type MenuItem } from './ui';
+import { AvatarStack, ColorPicker, day, dueTone, Menu, Perma, savedFirst, type MenuItem } from './ui';
 
 const AGED_DAYS = 21; // Trello's Card Aging: an untouched card fades
 
@@ -919,10 +919,13 @@ function BoardContent({ boardId }: { boardId: number }) {
           reloadPeople,
         );
       }
-      if (key === 'd') void act(() => updateCard(card.id, { completed: !card.completed }), 'Could not change it.');
+      // Done, or a move (into Done): the card's open edits go first (savedFirst).
+      const saved = () => savedFirst(`card:${card.id}`);
+      if (key === 'd')
+        void act(() => saved().then(() => updateCard(card.id, { completed: !card.completed })), 'Could not change it.');
       if ((key === ',' || key === '.') && at >= 0) {
         const next = columns[at + (key === ',' ? -1 : 1)];
-        if (next) void act(() => moveCard(card.id, next.id), 'Could not move the card.');
+        if (next) void act(() => saved().then(() => moveCard(card.id, next.id)), 'Could not move the card.');
       }
     };
     document.addEventListener('keydown', onKey);
@@ -936,6 +939,7 @@ function BoardContent({ boardId }: { boardId: number }) {
     const position = dropIndex(board, cardId, columnId, before);
     setBoard(moveLocal(board, cardId, columnId, position));
     try {
+      await savedFirst(`card:${cardId}`);
       await moveCard(cardId, columnId, position, onHold);
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not move the card.'));
@@ -1285,7 +1289,11 @@ function BoardContent({ boardId }: { boardId: number }) {
               onDrop={() => {
                 const id = dragging.current;
                 dragging.current = null;
-                if (id !== null) void act(() => moveCard(id, hole.column_id), 'Could not send the card.');
+                if (id !== null)
+                  void act(
+                    () => savedFirst(`card:${id}`).then(() => moveCard(id, hole.column_id)),
+                    'Could not send the card.',
+                  );
               }}
               onClose={() =>
                 void act(() => updateItem(hole.id, { status: 'archived' }), 'Could not close the wormhole.')

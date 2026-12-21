@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react';
 import { apiErrorMessage } from '../../core/api/client';
 import { moveCard, updateCard } from './api';
 import type { Board, Card } from './types';
-import { AvatarStack, day } from './ui';
+import { AvatarStack, day, savedFirst } from './ui';
 
 type Key = 'title' | 'column' | 'due' | 'start';
 
@@ -94,7 +94,13 @@ export function CardTableView({
                     checked={!!c.completed}
                     aria-label={`Done: ${c.title}`}
                     disabled={board.status !== 'active'}
-                    onChange={() => void write(() => updateCard(c.id, { completed: !c.completed, version: c.version }))}
+                    onChange={() =>
+                      void write(() =>
+                        savedFirst(`card:${c.id}`).then(() =>
+                          updateCard(c.id, { completed: !c.completed, version: c.version }),
+                        ),
+                      )
+                    }
                   />
                 </td>
                 <td className="px-2 py-1.5">
@@ -110,7 +116,10 @@ export function CardTableView({
                     aria-label={`Column of ${c.title}`}
                     disabled={board.status !== 'active'}
                     className="bc-input w-auto py-0.5 text-[13px]"
-                    onChange={(e) => void write(() => moveCard(c.id, Number(e.target.value)))}
+                    onChange={(e) => {
+                      const to = Number(e.target.value);
+                      void write(() => savedFirst(`card:${c.id}`).then(() => moveCard(c.id, to)));
+                    }}
                   >
                     {board.columns.map((col) => (
                       <option key={col.id} value={col.id}>
