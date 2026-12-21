@@ -1274,6 +1274,28 @@ describe('a write that failed with no answer (uncertain)', () => {
   });
 });
 
+describe('carried over from the old blur-save hook', () => {
+  it('Close with nothing changed sends nothing and gives back the record', async () => {
+    await mount(<Editor />);
+    let closed: Rec | null = null;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(closed).toEqual(START);
+  });
+
+  it('never announces a validation error as raw JSON', async () => {
+    const detail = [{ type: 'greater_than_equal', loc: ['body', 'notes'] }];
+    failNext = new ApiError(422, detail, `API error 422: ${JSON.stringify(detail)}`);
+    await mount(<Editor />);
+    await step(() => h.edit({ notes: 'Pack light' }));
+    await step(() => void h.save('notes'));
+    expect(h.status).toBe('error');
+    expect(h.error).toBe('the server rejected those values.');
+  });
+});
+
 describe('flushDrafts', () => {
   it('closes the drafts of one group only', async () => {
     const one = await mount(<Editor id="rec:1" group="card:1" />);

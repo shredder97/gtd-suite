@@ -7,13 +7,14 @@ import { brainField } from './BrainsSection';
 export function MoveToBrain({
   kind,
   id,
-  version,
+  ready,
   path,
   onMoved,
 }: {
   kind: 'memory' | 'page';
   id: number;
-  version: number;
+  /** Saves any open edit first: the version to move, or null to stop (it says why). */
+  ready: () => Promise<number | null>;
   path?: string;
   onMoved: () => void;
 }) {
@@ -29,6 +30,11 @@ export function MoveToBrain({
     setBusy(true);
     setError('');
     try {
+      const version = await ready();
+      if (version === null) {
+        setError('Your edit isn’t saved yet, so it wasn’t moved.');
+        return;
+      }
       await moveToBrain(kind, id, to, version, kind === 'page' ? newPath : undefined);
       onMoved();
       setOpen(false);
