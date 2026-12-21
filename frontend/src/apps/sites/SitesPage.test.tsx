@@ -477,12 +477,43 @@ describe('Sites', () => {
     await act(async () => {
       button('Note & folder').click();
     });
-    const folderField = host.querySelector<HTMLInputElement>('li form input[list=site-folders]')!;
-    type(folderField, 'Office');
+    const folderField = host.querySelector<HTMLInputElement>('li input[list=site-folders]')!;
+    await act(async () => type(folderField, 'Office '));
+    expect(api.updateSite).not.toHaveBeenCalled();
     await act(async () => {
-      button('Save').click();
+      folderField.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
     });
-    expect(api.updateSite).toHaveBeenCalledWith(PAGE.id, { note: '', folder: 'Office' });
+    // Only what changed, as the server keeps it; the row stays though it left "in none".
+    expect(api.updateSite).toHaveBeenCalledWith(PAGE.id, { folder: 'Office' });
+    expect(host.textContent).toContain('Lunch menu');
+    expect(host.textContent).toContain('📁 Office');
+    expect(api.listSites).toHaveBeenCalledTimes(1);
+    api.listSites.mockResolvedValue({ sites: [{ ...PAGE, folder: 'Office' }, filed], caps: { pages: 5, links: 0 } });
+    await act(async () => {
+      button('Close').click();
+    });
+    expect(api.listSites).toHaveBeenCalledTimes(2);
+    expect(host.textContent).not.toContain('Lunch menu');
+  });
+
+  it("saves a row's note after a pause, and keeps the row under a search it no longer matches", async () => {
+    const filed = { ...PAGE, id: 9, title: 'Board pack', note: 'For Dana', folder: 'Board' };
+    await show({}, [PAGE, filed]);
+    type(host.querySelector<HTMLInputElement>('input[type=search]')!, 'dana');
+    expect(host.textContent).not.toContain('Lunch menu');
+    api.updateSite.mockResolvedValue({ ...filed, note: 'For the board' });
+    await act(async () => {
+      button('Note & folder').click();
+    });
+    const note = host.querySelector<HTMLInputElement>('li input[placeholder="Who it is for"]')!;
+    await act(async () => type(note, 'For the board'));
+    expect(api.updateSite).not.toHaveBeenCalled();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 1700));
+    });
+    expect(api.updateSite).toHaveBeenCalledWith(filed.id, { note: 'For the board' });
+    expect(host.textContent).toContain('Board pack');
+    expect(host.textContent).toContain('All changes saved');
   });
 
   it('publishes a pasted page and shows its address', async () => {
