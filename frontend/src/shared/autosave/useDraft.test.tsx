@@ -141,7 +141,7 @@ function Editor({
   group,
   onSaved,
 }: {
-  id?: string;
+  id?: string | null;
   record?: Rec;
   versioned?: boolean;
   group?: string;
@@ -314,6 +314,16 @@ describe('leaving the screen (rule 2)', () => {
     expect(h.draft.notes).toBe('Pack light');
     expect(h.status).toBe('error');
     expect(h.error).toBe('boom');
+  });
+
+  it('Back during a failed save of a draft without a key drops it and says so; sign-out is not held up', async () => {
+    const said = vi.spyOn(toast, 'error');
+    failNext = new ApiError(500, 'boom', 'API error 500: boom');
+    const first = await mount(<Editor id={null} />);
+    await step(() => h.edit({ notes: 'Pack light' }));
+    await first.unmount();
+    expect(said).toHaveBeenCalledWith('“Trip” wasn’t saved.');
+    expect(await flushDrafts()).toBe(true);
   });
 
   it('Back during an open conflict, then reopen, shows the conflict', async () => {

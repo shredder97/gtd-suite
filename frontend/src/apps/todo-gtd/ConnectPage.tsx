@@ -61,7 +61,8 @@ export function ListName() {
   const id = useId();
   const { filters, refreshMeta } = useTodoMeta();
   // Saved on Enter, on leaving and when the page goes; an answer never replaces text typed since.
-  const d = useDraft(null, {
+  // A fixed key: a name whose save failed is still there when Settings opens again.
+  const d = useDraft('list:name', {
     record: filters?.name ?? '',
     open: (name: string) => ({ name }),
     payload: ({ name }) => ({ name: name.trim() }),
