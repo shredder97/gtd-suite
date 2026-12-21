@@ -396,17 +396,44 @@ describe('ProjectDetailPage — inline notes edit', () => {
     expect(alertText()).toBe('Project "Roadmap" already exists');
   });
 
-  it('discards a notes edit on Escape', async () => {
+  // Notes save as they are typed, so Escape is a way out that keeps them (a title's Escape
+  // still abandons the rename).
+  it('saves a notes edit on Escape and closes', async () => {
     listProjectsMock.mockResolvedValue([project({ notes: 'keep me' })]);
+    updateProjectMock.mockResolvedValue(project({ notes: 'kept too' }));
     await render();
 
     act(() => notesTrigger().click());
-    setValue(notesEditor()!, 'throw me away');
+    setValue(notesEditor()!, 'kept too');
     press(notesEditor()!, 'Escape');
     await settle();
+    await settle();
 
-    expect(updateProjectMock).not.toHaveBeenCalled();
-    expect(notesTrigger().textContent).toBe('keep me');
+    expect(updateProjectMock).toHaveBeenCalledTimes(1);
+    expect(updateProjectMock).toHaveBeenCalledWith(7, { notes: 'kept too' });
+    expect(notesEditor()).toBeNull();
+    expect(notesTrigger().textContent).toBe('kept too');
+  });
+
+  it('saves notes after a typing pause and stays open', async () => {
+    vi.useFakeTimers();
+    try {
+      listProjectsMock.mockResolvedValue([project({ notes: '' })]);
+      updateProjectMock.mockResolvedValue(project({ notes: 'half a thought' }));
+      await render();
+
+      act(() => notesTrigger().click());
+      setValue(notesEditor()!, 'half a thought');
+      expect(updateProjectMock).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+
+      expect(updateProjectMock).toHaveBeenCalledWith(7, { notes: 'half a thought' });
+      expect(notesEditor()).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
