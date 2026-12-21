@@ -301,6 +301,7 @@ function MemoryRow({
     if (await d.run((l) => updateMemory(l.id, { ...fields, version: l.version }, brain))) void reload();
   };
   const close = async () => {
+    if (!collapse(d.draft.text)) d.edit({ text: latest.text }); // a blank memory keeps the saved text
     if (await d.close()) setEditing(false);
   };
   return (
@@ -341,7 +342,7 @@ function MemoryRow({
             onClick={() => setEditing(true)}
             className="min-w-0 flex-1 text-left text-sm text-charcoal"
           >
-            {d.draft.text}
+            {latest.text}
           </button>
           <span className="hidden shrink-0 text-xs text-muted sm:inline">
             {who(latest.updated_by)} · {ago(latest.updated_at)}

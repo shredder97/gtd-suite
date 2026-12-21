@@ -10,7 +10,7 @@ vi.mock('../../core/app', async (original) => ({
   APP: 'brain',
   APP_TITLE: 'Common Brain',
 }));
-import { resetDrafts } from '../../shared/autosave/useDraft';
+import { flushDrafts, resetDrafts } from '../../shared/autosave/useDraft';
 import { initializeBrains } from '../todo-gtd/brainSelection';
 import { resetSession } from '../todo-gtd/session';
 import { BrainApp } from './BrainApp';
@@ -20,6 +20,7 @@ type Row = Record<string, unknown> & { id: number; version: number };
 let brains: Record<string, unknown>[];
 let memories: Row[];
 let page: Row;
+let apps: string[];
 /** A test's own answer for a request, before the fake server's. */
 let hook: (path: string, method: string, body: Record<string, unknown>) => Promise<Response> | Response | undefined;
 
@@ -78,7 +79,7 @@ async function server(url: string, init: RequestInit = {}) {
       verified: false,
       hosted: true,
       mail: false,
-      apps: ['brain'],
+      apps,
       brains,
       caps: { brains: 10 },
     });
@@ -116,6 +117,7 @@ beforeEach(() => {
   }));
   memories = [memory(1, 'Short answers'), memory(2, 'Runs on Sundays')];
   page = { ...memory(3, ''), path: 'people/sam', title: 'Sam', body: 'Sam runs.', format: 'markdown', size: 9 };
+  apps = ['brain'];
   hook = () => undefined;
   fetchMock = vi.fn(server);
   vi.stubGlobal('fetch', fetchMock);
@@ -152,6 +154,13 @@ async function leave(selector: string) {
 }
 async function key(selector: string, k: string) {
   await act(async () => q(selector).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })));
+}
+/** Go to another screen, as a link or Back would. */
+async function go(to: string) {
+  await act(async () => {
+    window.history.pushState({}, '', to);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
 }
 async function until(check: () => boolean, what: string) {
   for (let i = 0; i < 100 && !check(); i++)
@@ -252,6 +261,105 @@ describe('a page', () => {
     expect(new Headers(calls(PAGE)[0][1].headers).get('X-Brain')).toBe('22');
     expect(page.body).toBe('Work notes');
   });
+
+  it('never carries "Save anyway" past another failure onto a newer page', async () => {
+    page.body = '---\nconfidential: true\n---\nSecret plan';
+    await mount('/app/p/3?edit=1');
+    await until(() => !!q('[aria-label="The page"]'), 'the editor');
+    await type('[aria-label="The page"]', 'Secret plan');
+    await leave('[aria-label="The page"]');
+    await wait('Saving this shows the page to every key.');
+    // Try again goes out offline: that failure is not the question, so nothing confirms it.
+    hook = (path, method) => (path === PAGE && method === 'PUT' ? Promise.reject(new TypeError('offline')) : undefined);
+    await click('Try again');
+    await wait('Could not reach the server.');
+    expect(host.textContent).not.toContain('Save anyway');
+    // Renamed meanwhile; back online, Try again reads it back and the server asks afresh.
+    Object.assign(page, { title: 'Sam (renamed)', version: 2 });
+    hook = () => undefined;
+    await click('Try again');
+    await wait('Saving this shows the page to every key.');
+    expect(sent(PAGE).filter((b) => b.allow_visible)).toEqual([]);
+    await click('Save anyway');
+    await until(() => page.body === 'Secret plan', 'saved once asked about this version');
+    expect(sent(PAGE).at(-1)).toEqual({ body: 'Secret plan', version: 2, allow_visible: true });
+  });
+
+  it('shares to Sites only once the edit left by Back is saved, and shares what was saved', async () => {
+    apps = ['brain', 'sites'];
+    let land = () => {};
+    let shared: unknown = null;
+    hook = (path, method, body) => {
+      if (path === PAGE && method === 'PUT') return new Promise<Response>((r) => (land = () => r(write(page, body))));
+      if (path === `${PAGE}/share`) {
+        shared = page.body;
+        return json({ address: 'https://ss.page/sam' });
+      }
+    };
+    await mount('/app/p/3');
+    await wait('Sam runs.');
+    await click('Edit');
+    await type('[aria-label="The page"]', 'Sam walks.');
+    await act(async () => window.history.back());
+    await wait('Share to Sites');
+    await click('Share to Sites');
+    expect(calls(`${PAGE}/share`, 'POST')).toEqual([]);
+    await act(async () => land());
+    await wait('Shared on Simple Sites');
+    expect(shared).toBe('Sam walks.');
+  });
+
+  it('keeps the saved page when a read started before the save answers after it', async () => {
+    await mount('/app/p/3');
+    await wait('version 1');
+    let late = () => {};
+    hook = (path, method) => {
+      if (path !== PAGE || method !== 'GET') return undefined;
+      hook = () => undefined;
+      const old = json({ ...page });
+      return new Promise<Response>((r) => (late = () => r(old)));
+    };
+    await click('Edit');
+    await type('[aria-label="The page"]', 'Sam walks.');
+    await click('Close');
+    await wait('version 2');
+    await act(async () => late());
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(host.textContent).toContain('version 2');
+    expect(host.textContent).toContain('Sam walks.');
+  });
+
+  it('closes only the brain switcher on Escape, not the editor under it', async () => {
+    await mount('/app/p/3?edit=1');
+    await until(() => !!q('[aria-label="The page"]'), 'the editor');
+    const switcher = q<HTMLButtonElement>('[aria-label="Switch brain"]');
+    const escape = () =>
+      act(async () => {
+        switcher.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      });
+    await act(async () => switcher.click());
+    expect(switcher.getAttribute('aria-expanded')).toBe('true');
+    await escape();
+    expect(switcher.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    expect(window.location.search).toContain('edit=1');
+    await escape();
+    await until(() => !window.location.search.includes('edit'), 'the editor closed');
+  });
+
+  it('leaves nothing unsaved behind once a page whose save failed is forgotten', async () => {
+    hook = (path, method) => (path === PAGE && method === 'PUT' ? json({ detail: 'Down' }, 500) : undefined);
+    await mount('/app/p/3?edit=1');
+    await until(() => !!q('[aria-label="The page"]'), 'the editor');
+    await type('[aria-label="The page"]', 'Sam walks.');
+    await click('Close');
+    await wait('Down');
+    await go('/app/forget/page/3');
+    await click('Forget it for good');
+    await until(() => calls(`${PAGE}/forget`, 'POST').length === 1, 'forgotten');
+    await until(() => window.location.pathname === '/app', 'home');
+    expect(await flushDrafts()).toBe(true);
+  });
 });
 
 describe('a memory', () => {
@@ -304,6 +412,30 @@ describe('a memory', () => {
     await until(() => memories[1].locked === true, 'memory 2 locked');
     await until(() => calls('/api/app/brain', 'GET').length > reloads, 'the list reloaded');
     expect(q<HTMLInputElement>('[aria-label="The memory"]').value).toBe('Short answers, please');
+  });
+
+  it('keeps the saved text when the memory is cleared and closed', async () => {
+    await open('Short answers');
+    await type('[aria-label="The memory"]', '');
+    await click('Close');
+    await until(() => !q('[aria-label="The memory"]'), 'the editor closed');
+    expect(sent(MEMORY)).toEqual([]);
+    await wait('Short answers');
+    await click('Short answers');
+    expect(q<HTMLInputElement>('[aria-label="The memory"]').value).toBe('Short answers');
+  });
+
+  it('leaves nothing unsaved behind once a memory whose save failed is forgotten', async () => {
+    await open('Short answers');
+    hook = (path, method) => (path === MEMORY && method === 'PUT' ? json({ detail: 'Down' }, 500) : undefined);
+    await type('[aria-label="The memory"]', 'Short answers, please');
+    await click('Close');
+    await wait('Down');
+    await click('Forget', 'li button');
+    await click('Forget it for good');
+    await until(() => calls(`${MEMORY}/forget`, 'POST').length === 1, 'forgotten');
+    await until(() => window.location.pathname === '/app', 'home');
+    expect(await flushDrafts()).toBe(true);
   });
 });
 

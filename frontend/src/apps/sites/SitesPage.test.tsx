@@ -31,6 +31,7 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('./api', () => api);
 
+import { flushDrafts, resetDrafts } from '../../shared/autosave/useDraft';
 import { bootstrap, resetSession } from '../todo-gtd/session';
 import { SitesPage } from './SitesPage';
 
@@ -514,6 +515,52 @@ describe('Sites', () => {
     expect(api.updateSite).toHaveBeenCalledWith(filed.id, { note: 'For the board' });
     expect(host.textContent).toContain('Board pack');
     expect(host.textContent).toContain('All changes saved');
+  });
+
+  it("takes only the note and folder from a filing save's answer", async () => {
+    await show();
+    // The answer carries an older title and status: only what filing saved is taken.
+    api.updateSite.mockResolvedValue({ ...PAGE, title: 'Old menu', status: 'unpublished', note: 'For Dana' });
+    await act(async () => {
+      button('Note & folder').click();
+    });
+    const note = host.querySelector<HTMLInputElement>('li input[placeholder="Who it is for"]')!;
+    await act(async () => type(note, 'For Dana'));
+    await act(async () => {
+      note.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(api.updateSite).toHaveBeenCalledWith(PAGE.id, { note: 'For Dana' });
+    expect(host.textContent).toContain('All changes saved');
+    expect(host.textContent).toContain('Lunch menu');
+    expect(host.textContent).not.toContain('Old menu');
+    expect(button('Take down')).toBeTruthy();
+  });
+
+  it('leaves no unsaved note behind once its page is deleted', async () => {
+    resetDrafts();
+    await show();
+    api.updateSite.mockRejectedValue(new Error('offline'));
+    await act(async () => {
+      button('Note & folder').click();
+    });
+    const note = host.querySelector<HTMLInputElement>('li input[placeholder="Who it is for"]')!;
+    await act(async () => type(note, 'For Dana'));
+    await act(async () => {
+      note.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(host.textContent).toContain('Try again');
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    api.deleteSite.mockResolvedValue(undefined);
+    api.listSites.mockResolvedValue({ sites: [], caps: { pages: 5, links: 0 } });
+    await act(async () => {
+      button('Delete').click();
+    });
+    expect(api.deleteSite).toHaveBeenCalledWith(PAGE.id);
+    expect(host.textContent).not.toContain('Lunch menu');
+    expect(await flushDrafts()).toBe(true);
   });
 
   it('publishes a pasted page and shows its address', async () => {

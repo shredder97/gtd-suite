@@ -86,7 +86,8 @@ export function PageView() {
   const load = useCallback(() => {
     getPage(id).then(
       (p) => {
-        setPage(p);
+        // A read started before a save can answer after it: the newer copy stays.
+        setPage((was) => (was?.id === p.id && was.version > p.version ? was : p));
         setError('');
       },
       (e) => setError(apiErrorMessage(e, 'Could not open the page.')),
@@ -147,6 +148,8 @@ export function PageView() {
     }
   };
   const share = async () => {
+    // The server shares what it holds: the edit still on its way lands first.
+    if (!(await ready())) return;
     try {
       setShared((await sharePage(id)).address);
     } catch (e) {
@@ -264,10 +267,16 @@ export function PageView() {
 }
 
 const pageKey = (id: number) => `brain-page:${id}`;
-/** A page whose save would take `confidential: true` off: the body the server asked about,
- *  and the one body the person said to save anyway (used up by one attempt). */
-const asked = new Map<number, string>();
-const confirmed = new Map<number, string>();
+/** A page whose save would take `confidential: true` off: the version and body the server
+ *  asked about (and its message), and the one the person said to save anyway (used up by one
+ *  attempt). Any other answer, or another version, asks afresh. */
+interface Asked {
+  version: number;
+  body: string;
+  message: string;
+}
+const asked = new Map<number, Asked>();
+const confirmed = new Map<number, Asked>();
 
 function confidentialRemoved(e: unknown): string | null {
   if (!(e instanceof ApiError) || e.status !== 400 || typeof e.detail !== 'object' || e.detail === null) return null;
@@ -300,7 +309,8 @@ function PageEditor({
     write: async (fields, latest) => {
       const yes = confirmed.get(latest.id);
       confirmed.delete(latest.id);
-      const allow = typeof fields.body === 'string' && yes === fields.body;
+      asked.delete(latest.id);
+      const allow = yes?.version === latest.version && yes.body === fields.body;
       try {
         return await updatePage(
           latest.id,
@@ -310,7 +320,7 @@ function PageEditor({
       } catch (e) {
         const message = confidentialRemoved(e);
         if (message === null || typeof fields.body !== 'string') throw e;
-        asked.set(latest.id, fields.body);
+        asked.set(latest.id, { version: latest.version, body: fields.body, message });
         throw new ApiError(400, message, message);
       }
     },
@@ -328,12 +338,14 @@ function PageEditor({
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) void close();
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) void close();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
-  const askedNow = d.status === 'error' && asked.get(page.id) === d.draft.body;
+  const ask = asked.get(page.id);
+  const askedNow =
+    d.status === 'error' && ask?.message === d.error && ask.version === d.latest.version && ask.body === d.draft.body;
   const field = 'w-full rounded-lg border border-line bg-sand px-3 py-2 text-base text-charcoal sm:text-sm';
   return (
     <div className="mt-3 space-y-3">
@@ -395,7 +407,7 @@ function PageEditor({
             type="button"
             className="cb-btn-ghost text-sm"
             onClick={() => {
-              confirmed.set(page.id, d.draft.body);
+              if (ask) confirmed.set(page.id, ask);
               void d.save();
             }}
           >

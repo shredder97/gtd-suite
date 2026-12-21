@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FocusEvent } from
 import { SITE_MAX_BYTES } from './types';
 import { apiErrorMessage } from '../../core/api/client';
 import { SaveStatus } from '../../shared/autosave/SaveStatus';
-import { useDraft } from '../../shared/autosave/useDraft';
+import { discardDraft, useDraft } from '../../shared/autosave/useDraft';
 import { CopyButton } from '../todo-gtd/components/CopyButton';
 import { ExtensionCard } from '../../plans/offers';
 import { useSession } from '../todo-gtd/session';
@@ -351,7 +351,10 @@ function Row({
       )
     )
       return;
-    void run(() => deleteSite(site.id), 'Could not delete it — try again.');
+    void run(async () => {
+      await deleteSite(site.id);
+      discardDraft(`site:${site.id}`); // a note that failed to save has nothing left to save into
+    }, 'Could not delete it — try again.');
   };
   const [shortening, setShortening] = useState(false);
   // The name the owner is freeing: a confirmation never carries over to a newly claimed one.
@@ -1024,7 +1027,9 @@ export function SitesPage() {
     });
     if (!on) load();
   };
-  const onSaved = (site: Site) => setSites((all) => all?.map((s) => (s.id === site.id ? site : s)) ?? all);
+  // Only what filing saved: a late answer must not bring back an older password or status.
+  const onSaved = (site: Site) =>
+    setSites((all) => all?.map((s) => (s.id === site.id ? { ...s, note: site.note, folder: site.folder } : s)) ?? all);
 
   // Filtered here, over the whole list (at most a few hundred rows): instant, and the
   // "x of cap" counts stay the account's.

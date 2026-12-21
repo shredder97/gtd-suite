@@ -1294,6 +1294,79 @@ describe('carried over from the old blur-save hook', () => {
     expect(h.status).toBe('error');
     expect(h.error).toBe('the server rejected those values.');
   });
+
+  it('saves asked for during a write go out as ONE trailing write', async () => {
+    held = hold = gate();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'N' });
+      void h.save('notes');
+    });
+    expect(h.status).toBe('saving');
+    await step(() => {
+      h.edit({ notes: 'N2' });
+      void h.save('notes');
+      void h.save('notes');
+      void h.save('notes');
+    });
+    expect(write).toHaveBeenCalledTimes(1);
+    await step(() => held.resolve());
+    expect(sent).toEqual([{ notes: 'N' }, { notes: 'N2' }]);
+    expect(h.status).toBe('saved');
+  });
+
+  it('sends no trailing write when the write out already carried the value', async () => {
+    held = hold = gate();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'N' });
+      void h.save('notes');
+      void h.save('notes');
+    });
+    await step(() => held.resolve());
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(h.status).toBe('saved');
+  });
+
+  it('flushDrafts joined mid-write waits for the trailing write, not the one out', async () => {
+    held = hold = gate();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'A' });
+      void h.save('notes');
+    });
+    const second = (hold = gate());
+    await step(() => h.edit({ notes: 'AB' }));
+    let settled: boolean | null = null;
+    await step(() => void flushDrafts().then((ok) => (settled = ok)));
+    await step(() => held.resolve());
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(settled).toBeNull();
+    await step(() => second.resolve());
+    expect(settled).toBe(true);
+    expect(server.notes).toBe('AB');
+  });
+
+  it('the status follows the draft without writing: dirty after an edit, saved when changed back', async () => {
+    await mount(<Editor />);
+    await step(() => h.edit({ notes: 'B' }));
+    expect(h.status).toBe('dirty');
+    await step(() => h.edit({ notes: 'Pack' }));
+    expect(h.status).toBe('saved');
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('an edit never clears a conflict the person still has to settle', async () => {
+    await mount(<Editor />);
+    someone({ notes: 'C' });
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    expect(h.status).toBe('conflict');
+    await step(() => h.edit({ notes: 'Pack' }));
+    expect(h.status).toBe('conflict');
+  });
 });
 
 describe('flushDrafts', () => {
