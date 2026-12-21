@@ -563,7 +563,9 @@ export function ItemPage() {
   const id = Number(useParams().id);
   const [thread, setThread] = useState<Thread | null>(null);
   const [project, setProject] = useState<Project | null>(null);
-  const [editing, setEditing] = useState(false);
+  // The version the open edit form started from, or null when it is closed. A refresh moves
+  // `item.version` on while the form still holds the text typed over the old one.
+  const [editing, setEditing] = useState<number | null>(null);
   const [moving, setMoving] = useState<'move' | 'copy' | null>(null);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -644,17 +646,24 @@ export function ItemPage() {
 
   const save = async (fields: ItemFields) => {
     try {
-      await updateItem(id, { ...fields, version: item.version });
-      setEditing(false);
+      await updateItem(id, { ...fields, version: editing ?? item.version });
+      setEditing(null);
       setNote('');
       load();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
+        // The form stays open with the text typed; Save again replaces their change, Cancel shows it.
         setNote(
-          'Someone (maybe your AI) changed this while you were editing. Your edit was not saved; here is the latest.',
+          'Someone (maybe your AI) changed this while you were editing. Your text is still here: Save again to replace their change, or Cancel to see it.',
         );
-        setEditing(false);
-        load();
+        try {
+          const latest = await getItem(id);
+          setThread(latest);
+          // Unless Cancel was pressed meanwhile.
+          setEditing((open) => (open === null ? null : latest.recording.version));
+        } catch {
+          load();
+        }
       } else {
         setNote(apiErrorMessage(e, 'Could not save.'));
       }
@@ -721,7 +730,7 @@ export function ItemPage() {
                 🔖 {item.bookmarked ? 'Bookmarked' : 'Bookmark'}
               </button>
               {item.status !== 'trashed' && (
-                <button type="button" className="bc-btn bc-btn-sm" onClick={() => setEditing(true)}>
+                <button type="button" className="bc-btn bc-btn-sm" onClick={() => setEditing(item.version)}>
                   Edit
                 </button>
               )}
@@ -867,8 +876,8 @@ export function ItemPage() {
         )}
 
         <article className="mx-auto max-w-3xl">
-          {editing ? (
-            <EditForm item={item} onSave={save} onCancel={() => setEditing(false)} />
+          {editing !== null ? (
+            <EditForm item={item} onSave={save} onCancel={() => setEditing(null)} />
           ) : (
             <>
               <header>
@@ -961,7 +970,11 @@ export function ItemPage() {
                     {item.body ? (
                       <Body text={item.body} />
                     ) : (
-                      <button type="button" className="text-[15px] text-bc-faint" onClick={() => setEditing(true)}>
+                      <button
+                        type="button"
+                        className="text-[15px] text-bc-faint"
+                        onClick={() => setEditing(item.version)}
+                      >
                         Add notes…
                       </button>
                     )}
@@ -1024,7 +1037,11 @@ export function ItemPage() {
                     {item.body ? (
                       <Body text={item.body} />
                     ) : (
-                      <button type="button" className="text-[15px] text-bc-faint" onClick={() => setEditing(true)}>
+                      <button
+                        type="button"
+                        className="text-[15px] text-bc-faint"
+                        onClick={() => setEditing(item.version)}
+                      >
                         Add extra details or attach a link…
                       </button>
                     )}

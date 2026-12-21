@@ -247,6 +247,63 @@ describe('tags typed just before filing', () => {
   });
 });
 
+describe('tags typed while a save is out', () => {
+  const blur = (el: Element) =>
+    act(() => {
+      el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+  const tagsBox = () => container.querySelector<HTMLInputElement>('input[aria-label="Tags"]')!;
+  const later = '2026-08-06T12:05:00Z';
+
+  it('stay when the saved list comes back', async () => {
+    render();
+    setValue(tagsBox(), 'a');
+    blur(tagsBox());
+    setValue(tagsBox(), 'a, b');
+    await act(async () => {});
+    render({ tags: ['a'], updated_at: later });
+    expect(tagsBox().value).toBe('a, b');
+  });
+
+  it('stay when changed back to the old list during the save', async () => {
+    render({ tags: ['x'] });
+    setValue(tagsBox(), 'a');
+    blur(tagsBox());
+    setValue(tagsBox(), 'x');
+    await act(async () => {});
+    render({ tags: ['a'], updated_at: later });
+    expect(tagsBox().value).toBe('x');
+    blur(tagsBox());
+    expect(updateTodoMock.mock.calls.map((c) => c[1])).toEqual([{ tags: ['a'] }, { tags: ['x'] }]);
+  });
+
+  it('follow the saved list when untouched', () => {
+    render();
+    render({ tags: ['z'], updated_at: later });
+    expect(tagsBox().value).toBe('z');
+  });
+
+  it('follow the saved list after the same list spelled differently', () => {
+    render({ tags: ['a', 'b'] });
+    setValue(tagsBox(), 'a,b,');
+    blur(tagsBox());
+    expect(updateTodoMock).not.toHaveBeenCalled();
+    render({ tags: ['z'], updated_at: later });
+    expect(tagsBox().value).toBe('z');
+  });
+
+  it('people work the same way', async () => {
+    render();
+    const people = () => container.querySelector<HTMLInputElement>('input[aria-label="People"]')!;
+    setValue(people(), 'Sam');
+    blur(people());
+    setValue(people(), 'Sam, Ann');
+    await act(async () => {});
+    render({ people: ['Sam'], updated_at: later });
+    expect(people().value).toBe('Sam, Ann');
+  });
+});
+
 describe('tags typed just before Edit', () => {
   it('are saved before the edit sheet opens', async () => {
     let answer!: (v: unknown) => void;

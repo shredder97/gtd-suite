@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '../../core/api/client';
 import { SearchPage } from './EverythingPage';
+import { Keyed } from '../../shared/Keyed';
 import { ItemPage } from './ItemPage';
 
 const api = vi.hoisted(() => ({
@@ -14,6 +15,7 @@ const api = vi.hoisted(() => ({
   getProject: vi.fn().mockResolvedValue({ dock: [] }),
   getItem: vi.fn(),
   updateItem: vi.fn().mockResolvedValue({}),
+  setBookmark: vi.fn().mockResolvedValue({}),
 }));
 vi.mock('./api', () => api);
 const people = vi.hoisted(() => ({ people: [], reload: () => {} }));
@@ -196,5 +198,95 @@ it.each(['archived', 'trashed'])('offers no subtask edit on a %s to-do', async (
     expect(host.querySelector('[aria-label=\'Edit "Sand"\']')).toBeNull();
   } finally {
     close();
+  }
+});
+
+const typeTitle = async (host: HTMLElement, value: string) => {
+  const title = host.querySelector<HTMLInputElement>('[aria-label="Title"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(title, value);
+    title.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const versioned = (version: number, title = 'Paint') => ({
+  ...todoThread,
+  recording: { ...todoThread.recording, title, version },
+});
+
+it('saves an edit with the version it was opened on, after a refresh moved it on', async () => {
+  const { host, click, close } = await openTodo();
+  try {
+    api.getItem.mockResolvedValueOnce(versioned(7));
+    await click('🔖 Bookmark');
+    await click('Edit');
+    await typeTitle(host, 'Paint the hall');
+    api.getItem.mockResolvedValueOnce(versioned(8, 'Paint by Sam'));
+    await click('🔖 Bookmark'); // a refresh while the form is open
+    await click('Save changes');
+    expect(api.updateItem).toHaveBeenLastCalledWith(
+      20,
+      expect.objectContaining({ title: 'Paint the hall', version: 7 }),
+    );
+  } finally {
+    close();
+  }
+});
+
+it('keeps the edit form and its text after a conflict, and Save again goes on the latest', async () => {
+  const { host, click, close } = await openTodo();
+  try {
+    api.getItem.mockResolvedValueOnce(versioned(7));
+    await click('🔖 Bookmark');
+    await click('Edit');
+    await typeTitle(host, 'Paint the hall');
+    api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+    api.getItem.mockResolvedValueOnce(versioned(9, 'Paint by Sam'));
+    await click('Save changes');
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Title"]')?.value).toBe('Paint the hall');
+    expect(host.textContent).toContain('Your text is still here');
+    await click('Save changes');
+    expect(api.updateItem).toHaveBeenLastCalledWith(
+      20,
+      expect.objectContaining({ title: 'Paint the hall', version: 9 }),
+    );
+  } finally {
+    close();
+  }
+});
+
+it('closes an open edit when another item opens, so its text never lands there', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const parent = { ...todoThread.recording, id: 30, type: 'todolist', title: 'Rooms' };
+  api.getItem.mockResolvedValueOnce({ ...versioned(7), ancestors: [parent] });
+  api.getItem.mockResolvedValue({ ...todoThread, recording: { ...parent, version: 2 }, children: [] });
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={['/i/20']}>
+        <Routes>
+          <Route
+            path="/i/:id"
+            element={
+              <Keyed>
+                <ItemPage />
+              </Keyed>
+            }
+          />
+        </Routes>
+      </MemoryRouter>,
+    ),
+  );
+  try {
+    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Edit')!.click());
+    await typeTitle(host, 'Paint the hall');
+    await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/i/30"]')!.click());
+    expect(api.getItem).toHaveBeenLastCalledWith(30);
+    expect(host.querySelector('[aria-label="Title"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    api.getItem.mockReset();
   }
 });
