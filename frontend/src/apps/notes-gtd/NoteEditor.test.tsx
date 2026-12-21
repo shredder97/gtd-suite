@@ -139,6 +139,20 @@ describe('NoteEditor conflicts', () => {
       expect(changed).toHaveBeenCalledWith(saved);
     });
 
+    it('their copy read back after a 409 reaches the grid too (Use theirs, then Back)', async () => {
+      const changed = vi.fn<(note: Note) => void>();
+      await act(async () => {
+        root.render(<NoteEditor note={NOTE} onClose={onClose} onChanged={changed} />);
+      });
+      api.updateNote.mockRejectedValueOnce(new ApiError(409, 'changed', 'API error 409: changed'));
+      api.getNote.mockResolvedValueOnce(THEIRS);
+      await editBody('Pack light');
+      await act(async () => {
+        button('Use theirs')!.click();
+      });
+      expect(changed).toHaveBeenCalledWith(THEIRS);
+    });
+
     it('sends nothing when an unchanged editor unmounts', async () => {
       await act(async () => {
         root.unmount();

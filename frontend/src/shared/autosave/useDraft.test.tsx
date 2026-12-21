@@ -817,6 +817,24 @@ describe('when it goes wrong (rules 11 to 13)', () => {
     expect(h.status).toBe('dirty');
   });
 
+  it('a refusal that arrives after the value was changed back leaves no error', async () => {
+    waiting = before = gate();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ repeat: 'every:0' });
+      void h.save('repeat');
+    });
+    await step(() => h.edit({ repeat: '' }));
+    await step(() => waiting.resolve());
+    expect(h.error).toBeNull();
+    expect(h.status).toBe('saved');
+    let closed: Rec | null = null;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).not.toBeNull();
+  });
+
   it('offline: the values stay unsaved and trying again sends them', async () => {
     failNext = new TypeError('Failed to fetch');
     await mount(<Editor />);
@@ -1014,6 +1032,44 @@ describe('a write that failed with no answer (uncertain)', () => {
     expect(h.status).toBe('saved');
     expect(h.error).toBeNull();
     expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('Try again after a lost answer finds someone else changed it: a conflict, nothing sent over theirs', async () => {
+    failNext = new TypeError('Failed to fetch');
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    someone({ notes: 'C' });
+    await step(() => void h.save());
+    expect(h.status).toBe('conflict');
+    expect(server.notes).toBe('C');
+    expect(sent).toEqual([{ notes: 'B' }]);
+  });
+
+  it('a failed action after it keeps Try again, and Close and flush keep refusing', async () => {
+    failNext = new TypeError('Failed to fetch');
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => void h.run(() => Promise.reject(new ApiError(500, 'boom', 'API error 500: boom'))));
+    expect(h.retry).toBe(true);
+    let closed: Rec | null = START;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).toBeNull();
+    let flushed = true;
+    await act(async () => {
+      flushed = await flushDrafts();
+    });
+    expect(flushed).toBe(false);
+    await step(() => void h.save());
+    expect(server.notes).toBe('B');
+    expect(h.status).toBe('saved');
   });
 
   it('nothing queued behind it is sent: not a second save of the field, not typing while Close waited', async () => {

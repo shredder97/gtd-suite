@@ -19,7 +19,8 @@ interface Props {
 }
 
 export function NoteEditor({ note: opened, onClose, onChanged }: Props) {
-  // Every save reaches the grid, also one that lands after Back has closed the editor.
+  // Every copy the editor takes from the server (a save, a reload) reaches the grid, also
+  // one that lands after Back has closed the editor.
   const saved = (write: Promise<Note>) => write.then((n) => (onChanged(n), n));
   const d = useDraft(`note:${opened.id}`, {
     record: opened,
@@ -27,7 +28,7 @@ export function NoteEditor({ note: opened, onClose, onChanged }: Props) {
     // The server trims a title; a body is kept as typed.
     payload: (v) => ({ title: v.title.trim(), body: v.body }),
     write: (fields, latest) => saved(updateNote(latest.id, { ...fields, version: latest.version })),
-    reload: (latest) => getNote(latest.id),
+    reload: (latest) => saved(getNote(latest.id)),
     text: () => ['title', 'body'],
   });
   const note = d.latest;

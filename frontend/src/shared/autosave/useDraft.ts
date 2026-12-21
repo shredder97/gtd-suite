@@ -83,7 +83,8 @@ interface Entry<R, D> {
   stamp: Map<string, number>;
   edits: number;
   error: string | null;
-  errorKeys: Set<string>;
+  /** The keys of a failed write, each with the value it sent. */
+  errorKeys: Map<string, string | undefined>;
   /** A write failed with no answer (offline, 5xx): it may have landed. Nothing more is sent
    *  until Try again has read the record back. */
   uncertain: boolean;
@@ -188,7 +189,7 @@ function create<R, D>(key: string, opts: DraftOptions<R, D>): Entry<R, D> {
     stamp: new Map(),
     edits: 0,
     error: null,
-    errorKeys: new Set(),
+    errorKeys: new Map(),
     uncertain: false,
     conflict: null,
     chain: Promise.resolve(),
@@ -279,7 +280,7 @@ function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req<R> 
       e.savedAt = Date.now();
       if (sent && (!e.errorKeys.size || Object.keys(sent).some((k) => e.errorKeys.has(k)))) {
         e.error = null;
-        e.errorKeys = new Set();
+        e.errorKeys = new Map();
       }
       if (e.editors.size) e.opts.onSaved?.(next);
     }
@@ -293,11 +294,18 @@ function stale(err: unknown): boolean {
   return !(d && typeof d === 'object' && ('list_changed' in d || 'brain_gone' in d));
 }
 
-function fail<R, D>(e: Entry<R, D>, err: unknown, keys: string[]) {
+function fail<R, D>(e: Entry<R, D>, err: unknown, fields: Fields) {
+  const definite = err instanceof ApiError && err.status < 500;
+  const now = sendable(e, e.draft);
+  // A refused value already changed back to what is saved leaves nothing to try again.
+  const keys = Object.keys(fields).filter((k) => !definite || now.get(k) !== e.base.get(k));
+  if (Object.keys(fields).length && !keys.length) return;
   e.error = err instanceof ApiError ? apiErrorMessage(err, 'Could not save.') : 'Could not reach the server.';
-  e.errorKeys = new Set(keys);
   e.failures++;
-  if (keys.length && !(err instanceof ApiError && err.status < 500)) e.uncertain = true;
+  // An action's failure (no keys) leaves a failed write's keys, and its Try again, as they are.
+  if (!keys.length) return;
+  e.errorKeys = new Map(keys.map((k) => [k, json(fields[k])]));
+  if (!definite) e.uncertain = true;
 }
 
 /** The request's values still worth sending: not saved already, and still in the draft. */
@@ -328,13 +336,13 @@ async function attempt<R, D>(e: Entry<R, D>, req: Req<R>): Promise<boolean> {
         try {
           takeIn(e, await e.opts.reload(e.latest), null, null, false);
         } catch (again) {
-          fail(e, again, Object.keys(fields));
+          fail(e, again, fields);
           return false;
         }
         if (e.conflict) return false;
         continue;
       }
-      fail(e, err, Object.keys(fields));
+      fail(e, err, fields);
       return false;
     }
   }
@@ -357,24 +365,28 @@ function send<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
   );
 }
 
-/** Try again after an uncertain failure: read the record back, take what the server holds of
- *  the failed keys as saved, then send what still differs. */
+/** Try again after an uncertain failure: read the record back first, then send what still differs. */
 function retry<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
-  const failed = [...e.errorKeys];
-  e.uncertain = false;
   e.error = null;
-  e.errorKeys = new Set();
   return queue(e, async () => {
+    let next: R | null = null;
     try {
-      const next = e.opts.reload ? await e.opts.reload(e.latest) : null;
-      // Without a reload nothing is known: the failed keys are sent again.
-      const theirs = next === null ? null : sendable(e, e.opts.open(next));
-      for (const k of failed) e.base.set(k, theirs?.get(k));
-      if (next !== null) takeIn(e, next, null, null, false);
+      if (e.opts.reload) next = await e.opts.reload(e.latest);
     } catch (err) {
-      fail(e, err, failed);
+      fail(e, err, {});
       return false;
     }
+    // Each failed key: the server holds what we sent (it landed: saved), what was saved before
+    // (it did not: sent again), or something else (someone else's: takeIn makes it a conflict).
+    // Without a reload nothing is known: sent again.
+    const theirs = next === null ? null : sendable(e, e.opts.open(next));
+    for (const [k, s] of e.errorKeys) {
+      if (!theirs) e.base.set(k, undefined);
+      else if (theirs.get(k) === s) e.base.set(k, s);
+    }
+    e.uncertain = false;
+    e.errorKeys = new Map();
+    if (next !== null) takeIn(e, next, null, null, false);
     const req = request(e, keys);
     return e.conflict ? false : req ? attempt(e, req) : true;
   });
@@ -404,7 +416,7 @@ function close<R, D>(e: Entry<R, D>): Promise<R | null> {
         continue;
       }
       // A failed write is never sent again by Close: only Try again, or an edit of it, does.
-      if (e.conflict || e.errorKeys.size) return null;
+      if (e.conflict || e.uncertain || e.errorKeys.size) return null;
       const keys = unsaved(e);
       if (!keys.length) return e.latest;
       if (!(await send(e, keys))) return null;
@@ -460,7 +472,7 @@ function actions<R, D>(key: string) {
         e.stamp.set(k, e.edits);
         if (e.errorKeys.has(k) && !e.uncertain) {
           e.error = null;
-          e.errorKeys = new Set();
+          e.errorKeys = new Map();
         }
       }
       clearTimeout(e.timer);
@@ -504,9 +516,9 @@ function actions<R, D>(key: string) {
             } catch {
               // The message below still holds.
             }
-            fail(e, err, []);
+            fail(e, err, {});
             e.error = 'It changed somewhere else, so that wasn’t done. Try again.';
-          } else fail(e, err, []);
+          } else fail(e, err, {});
           return false;
         }
       });
@@ -529,7 +541,7 @@ function actions<R, D>(key: string) {
       e.base = sendable(e, form as D);
       e.conflict = null;
       e.error = null;
-      e.errorKeys = new Set();
+      e.errorKeys = new Map();
       e.uncertain = false;
       changed(e);
       void send(e, allBut(e));
@@ -548,7 +560,7 @@ function reset<R, D>(e: Entry<R, D>) {
   e.base = sendable(e, e.draft);
   e.touched.clear();
   e.error = null;
-  e.errorKeys = new Set();
+  e.errorKeys = new Map();
   e.uncertain = false;
   e.discards++;
   clearTimeout(e.timer);

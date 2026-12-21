@@ -133,6 +133,31 @@ describe('Composer', () => {
     expect(api.createNote).toHaveBeenCalledTimes(1);
   });
 
+  it('a create that lands after the box is gone does not tell the grid (it may show Archive now)', async () => {
+    const answers: ((n: Note) => void)[] = [];
+    api.createNote.mockImplementation(() => new Promise<Note>((r) => answers.push(r)));
+    // Close, then gone before the answer.
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'one');
+    await act(async () => {
+      button('Close').click();
+    });
+    await act(async () => root.unmount());
+    // Gone with text still in the box.
+    root = createRoot(host);
+    await act(async () => root.render(<Composer onCreated={onCreated} />));
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'two');
+    await act(async () => root.unmount());
+    expect(answers).toHaveLength(2);
+    await act(async () => answers.forEach((r, i) => r({ id: i + 1, title: '', body: 'x' } as Note)));
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it('after a failed create, leaving creates nothing and the text is back next time', async () => {
     const said = vi.spyOn(toast, 'error');
     api.createNote.mockRejectedValueOnce(new Error('Failed to fetch'));

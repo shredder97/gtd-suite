@@ -52,14 +52,12 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
   const failed = useRef(false);
   const alive = useRef(true);
   const text = useRef<Text>({ title, body });
-  const created = useRef(onCreated);
   const closing = useRef<() => Promise<void>>(async () => {});
   // Fields lock while the note is on its way, so nothing typed is left out of it.
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     text.current = { title, body };
-    created.current = onCreated;
   });
 
   // Closing the page (Back to another app, a full page load) never unmounts: it closes
@@ -81,8 +79,10 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
       queueMicrotask(() => {
         const left = text.current;
         if (alive.current || busy.current || (!left.title.trim() && !left.body.trim())) return;
+        // The grid is not told: it may be showing something else now (Archive), and it
+        // loads again when it next shows the notes.
         if (failed.current) keep(left);
-        else create(left).then(created.current, () => keep(left));
+        else create(left).catch(() => keep(left));
       });
     };
   }, []);
@@ -100,7 +100,8 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
     setSaving(true);
     setError('');
     try {
-      onCreated(await create({ title, body }));
+      const made = await create({ title, body });
+      if (alive.current) onCreated(made);
       failed.current = false;
       text.current = { title: '', body: '' };
       setTitle('');
