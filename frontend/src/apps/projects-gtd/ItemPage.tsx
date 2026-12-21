@@ -659,7 +659,8 @@ export function ItemPage() {
         try {
           const latest = await getItem(id);
           setThread(latest);
-          setEditing(latest.recording.version);
+          // Unless Cancel was pressed meanwhile.
+          setEditing((open) => (open === null ? null : latest.recording.version));
         } catch {
           load();
         }

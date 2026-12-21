@@ -450,9 +450,11 @@ export function TriageCard({ todo, projects, contexts, onProcessed, onChanged, o
    * and disabling the card under that click would swallow it. Non-resolving. */
   const saveList = (field: 'people' | 'tags', text: string, saved: string) => {
     const values = parseTags(text);
+    // Recorded even when nothing is sent: text that spells the saved list differently
+    // still matches it, so the box keeps following later outside changes.
+    (field === 'tags' ? sentTags : sentPeople)(text);
     if (values.join(', ') === saved) return;
     setError('');
-    (field === 'tags' ? sentTags : sentPeople)(text);
     // Recorded before the request's first await, so a click that blurred the field sees it.
     listsSent.current[field] = (async () => {
       try {

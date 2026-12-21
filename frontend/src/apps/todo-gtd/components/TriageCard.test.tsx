@@ -283,6 +283,15 @@ describe('tags typed while a save is out', () => {
     expect(tagsBox().value).toBe('z');
   });
 
+  it('follow the saved list after the same list spelled differently', () => {
+    render({ tags: ['a', 'b'] });
+    setValue(tagsBox(), 'a,b,');
+    blur(tagsBox());
+    expect(updateTodoMock).not.toHaveBeenCalled();
+    render({ tags: ['z'], updated_at: later });
+    expect(tagsBox().value).toBe('z');
+  });
+
   it('people work the same way', async () => {
     render();
     const people = () => container.querySelector<HTMLInputElement>('input[aria-label="People"]')!;
