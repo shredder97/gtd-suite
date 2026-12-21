@@ -427,10 +427,17 @@ function release<R, D>(e: Entry<R, D>, editor: object) {
     void close(e).then((saved) => {
       if (e.editors.size || drafts.get(e.key) !== (e as unknown)) return;
       if (saved === null) {
-        // simplification: kept until the tab closes or reloads; localStorage is the way up.
-        e.left = true;
         const title = stamp(e.draft, 'title') || stamp(e.latest, 'title');
         const name = typeof title === 'string' && title.trim() ? `“${title.trim()}”` : 'Your edit';
+        // A draft without a key (useId) can never be opened again: kept, it would only make
+        // every sign-out warn. Said plainly and dropped.
+        if (e.key.startsWith('~')) {
+          drafts.delete(e.key);
+          toast.error(`${name} wasn’t saved.`);
+          return;
+        }
+        // simplification: kept until the tab closes or reloads; localStorage is the way up.
+        e.left = true;
         toast.error(`${name} wasn’t saved. Open it again to finish.`);
         return;
       }
