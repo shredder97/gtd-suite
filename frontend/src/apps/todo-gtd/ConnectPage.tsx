@@ -7,6 +7,7 @@ import { BASE } from '../../core/app';
 import { useId, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { apiErrorMessage } from '../../core/api/client';
+import { flushBeforeSignOut } from '../../shared/autosave/useDraft';
 import { useTriageLayout, type TriageLayout } from './triageLayout';
 import {
   createSignInLink,
@@ -478,6 +479,7 @@ export function ThisDevice() {
     setBusy(true);
     setError('');
     try {
+      if (!(await flushBeforeSignOut())) return setBusy(false);
       await (everywhere ? signOutEverywhere() : signOut());
       window.location.replace(BASE + '/');
     } catch (e) {

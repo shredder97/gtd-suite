@@ -14,7 +14,7 @@ import { useRowActions, useTodosChanged } from './hooks';
 import { LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo, TodoProject, TodoProjectStatus } from './types';
 import { withOwnArea } from './util';
-import { toast } from './toast';
+import { toast } from '../../shared/toast/toast';
 import { refreshMeta, useTodoMeta } from './useTodoMeta';
 import { InlineTitle } from '../../shared/inline-edit';
 import { apiErrorMessage } from '../../core/api/client';

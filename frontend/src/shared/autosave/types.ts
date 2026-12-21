@@ -7,7 +7,7 @@
  * machine needs them to: only `dirty` may settle back to `saved`, and `reset()` must be able
  * to return a surface to a state that is not claiming credit for a save it never made.
  */
-export type AutoSaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'conflict' | 'error';
+export type AutoSaveStatus = 'idle' | 'dirty' | 'saving' | 'saved' | 'held' | 'conflict' | 'error';
 
 /**
  * What one `performSave` attempt achieved. `nothing-to-save` is a success, not a failure:
@@ -48,4 +48,8 @@ export interface SaveStatusProps {
   errorMessage?: string | null;
   /** Extra classes for the caller's layout; the status colour is owned here. */
   className?: string;
+  /** On an error: offer "Try again". */
+  onRetry?: () => void;
+  /** On an error: offer "Close without saving". */
+  onDiscard?: () => void;
 }

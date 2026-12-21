@@ -51,7 +51,7 @@ import { TriageCard } from './components/TriageCard';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { UndoPill } from './components/UndoPill';
 import { resetInboxFocus, useInboxFocus, useRowActions, useTodosChanged } from './hooks';
-import { resetToasts, useToasts } from './toast';
+import { resetToasts, useToasts } from '../../shared/toast/toast';
 import type { Todo } from './types';
 import { UNDO_WINDOW_MS, queueUndo, resetUndoQueue } from './undoQueue';
 
