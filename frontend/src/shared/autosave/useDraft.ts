@@ -435,6 +435,7 @@ function release<R, D>(e: Entry<R, D>, editor: object) {
         return;
       }
       drafts.delete(e.key);
+      for (const [k, r] of recent) if (Date.now() - r.at >= RECENT_MS) recent.delete(k);
       if (e.savedAt && Date.now() - e.savedAt < RECENT_MS) recent.set(e.key, { record: saved, at: e.savedAt });
     });
   });
