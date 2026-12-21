@@ -99,6 +99,22 @@ const stamp = (iso: string): number => {
   return Number.isNaN(n) ? 0 : n;
 };
 
+/** A list typed as text (tags, people) over the row's saved value. When the saved value
+ * changes, the box takes it only if it still holds what was last saved or sent: text typed
+ * while a save was out is the person's, and stays to be saved on leaving. Comparing with
+ * what was SENT, not with the old value, keeps a change back to the old value too. */
+function useListDraft(saved: string) {
+  const [draft, setDraft] = useState(saved);
+  const [seen, setSeen] = useState(saved);
+  const [base, setBase] = useState(saved);
+  if (seen !== saved) {
+    setSeen(saved);
+    setBase(saved);
+    if (draft === base) setDraft(saved);
+  }
+  return [draft, setDraft, setBase] as const;
+}
+
 /** GTD triage — one inbox item at a time, as three deliberate clarify steps:
  * what kind of action it is, optional detail, then the context that files it.
  * Setting a context is the ONLY way out of the inbox. */
@@ -138,23 +154,11 @@ export function TriageCard({ todo, projects, contexts, onProcessed, onChanged, o
     dueLive.current = value;
     setPendingDue(value);
   };
-  // People, typed the way tags are. Re-seeded during render whenever the row's own
-  // list changes (this card's save echoing back, or an edit made in the sheet).
+  // People and tags, typed as text and saved on leaving the field.
   const savedPeople = (todo.people ?? []).join(', ');
-  const [peopleDraft, setPeopleDraft] = useState(savedPeople);
-  const [seededPeople, setSeededPeople] = useState(savedPeople);
-  if (seededPeople !== savedPeople) {
-    setSeededPeople(savedPeople);
-    setPeopleDraft(savedPeople);
-  }
-  // Tags, the same way.
+  const [peopleDraft, setPeopleDraft, sentPeople] = useListDraft(savedPeople);
   const savedTags = todo.tags.join(', ');
-  const [tagsDraft, setTagsDraft] = useState(savedTags);
-  const [seededTags, setSeededTags] = useState(savedTags);
-  if (seededTags !== savedTags) {
-    setSeededTags(savedTags);
-    setTagsDraft(savedTags);
-  }
+  const [tagsDraft, setTagsDraft, sentTags] = useListDraft(savedTags);
   const listFilters = useListFilters();
   const knownPeople = listFilters?.people ?? [];
   const knownTags = listFilters?.tags ?? [];
@@ -448,6 +452,7 @@ export function TriageCard({ todo, projects, contexts, onProcessed, onChanged, o
     const values = parseTags(text);
     if (values.join(', ') === saved) return;
     setError('');
+    (field === 'tags' ? sentTags : sentPeople)(text);
     // Recorded before the request's first await, so a click that blurred the field sees it.
     listsSent.current[field] = (async () => {
       try {

@@ -34,9 +34,13 @@ const NOTE = {
   updated_at: '2026-10-12T00:00:00Z',
 };
 
+let listed = [NOTE];
+
 function answer(path: string): { status: number; body: unknown } {
   if (path === '/api/app/session') return { status: 200, body: SESSION };
-  if (path === '/api/app/notes') return { status: 200, body: { notes: [NOTE], count: 1, next_offset: null } };
+  if (path === '/api/app/notes')
+    return { status: 200, body: { notes: listed, count: listed.length, next_offset: null } };
+  if (path === '/api/app/notes/1') return { status: 200, body: NOTE };
   if (path === '/api/app/notes/tags') return { status: 200, body: { tags: [{ tag: 'trip', count: 1 }] } };
   return { status: 404, body: { detail: 'Not found' } };
 }
@@ -47,6 +51,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 let meta: HTMLMetaElement;
 
 beforeEach(() => {
+  listed = [NOTE];
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   meta = document.createElement('meta');
   meta.name = 'gtd-app';
@@ -110,4 +115,25 @@ describe('Root on Notes GTD', () => {
     expect(calls[0]).toEqual({ path: '/api/app/session', xList: undefined });
     expect(calls.filter((c) => c.path.startsWith('/api/app/notes')).every((c) => c.xList === '7')).toBe(true);
   }, 30_000);
+});
+
+describe('an open note', () => {
+  it('stays open when a reload on focus no longer lists it', async () => {
+    window.history.replaceState({}, '', '/app/n/1');
+    const { default: Root } = await import('../../Root');
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<Root />);
+    });
+    await settle('Packing');
+    const box = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="Note"]');
+    expect(box).not.toBeNull();
+    listed = [];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    // The same editor, not closed and opened again.
+    expect(host.querySelector('textarea[aria-label="Note"]')).toBe(box);
+  });
 });

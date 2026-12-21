@@ -64,7 +64,12 @@ export function NotesPage({ status }: { status: Note['status'] }) {
   useEffect(() => {
     if (missing && openId !== null) getNote(openId).then(setFetched, () => navigate(base || '/', { replace: true }));
   }, [missing, openId, base, navigate]);
-  const opened = listed ?? (fetched?.id === openId ? fetched : null);
+  const found = listed ?? (fetched?.id === openId ? fetched : null);
+  // The open note, held while it is open: a reload on window focus can drop it from the
+  // list (a filter, or past the first page), and the editor must not close over typing.
+  const [held, setHeld] = useState<Note | null>(null);
+  if (found && found !== held) setHeld(found);
+  const opened = found ?? (held?.id === openId ? held : null);
 
   const open = (note: Note) => navigate(`${base}/n/${note.id}`, { state: { grid: true } });
   const close = () => {
