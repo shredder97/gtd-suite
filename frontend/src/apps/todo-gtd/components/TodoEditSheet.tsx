@@ -119,6 +119,9 @@ function EditTodo({ todo, projects, contexts, onClose, onSaved }: Props & { todo
   // From Done (or Close with Status set to Done) until the answer: anything typed after the
   // server has made the next repeat would reach only the finished one.
   const [locked, setLocked] = useState(false);
+  // Close has been pressed: Status, held until then, may be among the refused fields, so Try
+  // again sends it too. Before that, Try again leaves it held.
+  const closeTried = useRef(false);
 
   const closed = (saved?: Todo) => {
     // A new project or context left unnamed goes back to the saved one: the triage card
@@ -131,6 +134,7 @@ function EditTodo({ todo, projects, contexts, onClose, onSaved }: Props & { todo
   const close = async () => {
     // A completion is on its way: Escape or the backdrop must not hide its refusal.
     if (locked) return;
+    closeTried.current = true;
     const completing = d.draft.status === 'done' && d.latest.status !== 'done';
     if (completing) setLocked(true);
     const saved = await d.close();
@@ -141,6 +145,7 @@ function EditTodo({ todo, projects, contexts, onClose, onSaved }: Props & { todo
    *  refusal (a bad repeat) stops it before anything is completed. */
   const done = async () => {
     setLocked(true);
+    closeTried.current = true;
     const saved = await d.close();
     const ok =
       saved !== null &&
@@ -186,7 +191,9 @@ function EditTodo({ todo, projects, contexts, onClose, onSaved }: Props & { todo
         <SaveStatus
           status={d.status}
           errorMessage={d.error}
-          onRetry={d.retry ? () => void d.save() : undefined}
+          onRetry={
+            d.retry ? () => void d.save(...(closeTried.current ? Object.keys(todoPayload(d.draft)) : [])) : undefined
+          }
           onDiscard={() => {
             d.discard();
             closed();

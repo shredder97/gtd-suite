@@ -159,6 +159,32 @@ describe('the edit sheet saves as you go', () => {
     expect(onSaved).toHaveBeenCalledTimes(1);
   });
 
+  it('holds Status on Try again before Close, and sends it on Try again after a refused Close', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    render();
+    setValue(field<HTMLSelectElement>('tgtd-status'), 'waiting_for');
+    setValue(field('tgtd-title'), 'Call the plumber back');
+    // A pause save refused: Try again before Close still holds Status back.
+    updateTodoMock.mockRejectedValueOnce(new ApiError(409, null, 'busy'));
+    await act(async () => {
+      vi.advanceTimersByTime(1500);
+    });
+    await press('Try again');
+    expect(sent()).toEqual([{ title: 'Call the plumber back' }, { title: 'Call the plumber back' }]);
+  });
+
+  it('sends the held Status on Try again after Close is refused, so the sheet can close', async () => {
+    render();
+    setValue(field<HTMLSelectElement>('tgtd-status'), 'waiting_for');
+    updateTodoMock.mockRejectedValueOnce(new ApiError(409, null, 'busy'));
+    await press('Close');
+    expect(onClose).not.toHaveBeenCalled();
+    await press('Try again');
+    expect(sent()).toEqual([{ status: 'waiting_for' }, { status: 'waiting_for' }]);
+    await press('Close');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('saves the other fields when the title is blank, and closes', async () => {
     render();
     setValue(field('tgtd-title'), '   ');
