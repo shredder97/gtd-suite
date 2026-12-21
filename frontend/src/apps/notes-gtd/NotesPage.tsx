@@ -6,7 +6,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, apiErrorMessage } from '../../core/api/client';
 import SearchInput from '../../shared/search/SearchInput';
 import { getNote, listNotes, noteTags, updateNote } from './api';
-import { Composer } from './Composer';
+import { Composer, NOTE_CREATED } from './Composer';
 import { NoteCard } from './NoteCard';
 import { NoteEditor } from './NoteEditor';
 import { NotesShell } from './NotesShell';
@@ -47,6 +47,12 @@ export function NotesPage({ status }: { status: Note['status'] }) {
     window.addEventListener('focus', load);
     return () => window.removeEventListener('focus', load);
   }, [load]);
+  // A note created after its box went (Back to Archive and here again before it landed).
+  useEffect(() => {
+    if (archive) return;
+    window.addEventListener(NOTE_CREATED, load);
+    return () => window.removeEventListener(NOTE_CREATED, load);
+  }, [archive, load]);
 
   const more = () => {
     if (next === null) return;

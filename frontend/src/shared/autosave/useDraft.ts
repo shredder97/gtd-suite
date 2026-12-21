@@ -14,7 +14,7 @@ import type { AutoSaveStatus } from './types';
 type Fields = Record<string, unknown>;
 
 export interface DraftOptions<R, D> {
-  /** The record as the screen has it. A newer one passed later is taken in. */
+  /** The record as the screen has it. A newer one passed later is taken in when the draft is settled. */
   record: R;
   /** The record as the form edits it. */
   open: (record: R) => D;
@@ -78,7 +78,6 @@ interface Entry<R, D> {
   latest: R;
   opened: R;
   base: Map<string, string | undefined>;
-  touched: Set<string>;
   /** When each key was last typed in, against `edits`. */
   stamp: Map<string, number>;
   edits: number;
@@ -95,7 +94,6 @@ interface Entry<R, D> {
   discards: number;
   timer?: ReturnType<typeof setTimeout>;
   closing: Promise<R | null> | null;
-  later: R | null;
   /** Left behind after a failed close: nothing sends it until it is opened again. */
   left: boolean;
   savedAt: number;
@@ -161,6 +159,11 @@ function statusOf<R, D>(e: Entry<R, D>): AutoSaveStatus {
 }
 
 function changed<R, D>(e: Entry<R, D>) {
+  // A refused value the server now holds (a reload, Try again) is no longer an error.
+  if (!e.uncertain && e.errorKeys.size && !unsaved(e, e.errorKeys.keys()).length) {
+    e.error = null;
+    e.errorKeys = new Map();
+  }
   e.snap = {
     draft: e.draft,
     latest: e.latest,
@@ -185,7 +188,6 @@ function create<R, D>(key: string, opts: DraftOptions<R, D>): Entry<R, D> {
     latest: record,
     opened: record,
     base: new Map(),
-    touched: new Set(),
     stamp: new Map(),
     edits: 0,
     error: null,
@@ -197,7 +199,6 @@ function create<R, D>(key: string, opts: DraftOptions<R, D>): Entry<R, D> {
     failures: 0,
     discards: 0,
     closing: null,
-    later: null,
     left: false,
     savedAt: 0,
     snap: undefined as unknown as Snap<R, D>,
@@ -213,11 +214,6 @@ function queue<R, D, T>(e: Entry<R, D>, job: () => Promise<T>): Promise<T> {
   changed(e);
   const p = e.chain.then(job).finally(() => {
     e.out--;
-    if (!e.out && e.later) {
-      const later = e.later;
-      e.later = null;
-      if (newer(later, e.conflict ?? e.latest)) takeIn(e, later, null, null, false);
-    }
     changed(e);
   });
   e.chain = p.catch(() => undefined);
@@ -225,8 +221,10 @@ function queue<R, D, T>(e: Entry<R, D>, job: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Take a copy of the record in. `sent` and `req` describe our own write it answers; `ours`
- * says it is ours at all (a write or an action).
+ * Take in the server's answer to our own write or action (`sent`: what it sent, `{}` for an
+ * action), or its copy after a 409 or by Try again (`sent` null; `ours` false). Sent keys keep
+ * what was sent (rule 8); every other key follows the copy unless it is unsaved. An unsaved key
+ * the server moved to something else is a conflict. Copies from elsewhere go to `takeDraft`.
  */
 function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req<R> | null, ours: boolean) {
   const form = e.opts.open(next) as Record<string, unknown>;
@@ -239,51 +237,41 @@ function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req<R> 
   const jump = sent !== null && was !== undefined && now !== undefined && now > was + 1;
   const settle = new Set(sent ? (e.opts.settle?.(next, sent) ?? []) : []);
   let clash = false;
-  for (const k of theirs.keys()) {
-    const t = theirs.get(k);
-    const typed = req !== null && (e.stamp.get(k) ?? 0) > req.at;
-    if (sent && k in sent) {
-      const s = json(sent[k]);
-      if ((jump && t !== s) || settle.has(k)) {
-        // Someone wrote this key after us, or the server rewrote it: show theirs, unless
-        // typed in since (then a later edit clashes, and a rewrite is sent again).
-        if (!typed) {
-          draft[k] = form[k];
-          base.set(k, t);
-        } else if (settle.has(k)) base.set(k, t);
-        else clash = true;
-      } else base.set(k, s);
-      // Saved, and not typed in since: no longer touched.
-      if (req && !typed) e.touched.delete(k);
-      continue;
-    }
+  for (const [k, t] of theirs) {
     const m = mine.get(k);
     const b = e.base.get(k);
-    if ((m === undefined || m === b) && !e.touched.has(k)) {
-      draft[k] = form[k];
+    if (sent && k in sent) {
+      const s = json(sent[k]);
+      if (t !== s && (jump || settle.has(k))) {
+        // Someone wrote this key after us, or the server rewrote it: show theirs, unless typed
+        // in since (then a rewrite is sent again, and someone's edit clashes).
+        const typed = req !== null && (e.stamp.get(k) ?? 0) > req.at;
+        if (!typed) draft[k] = form[k];
+        else if (!settle.has(k)) clash = true;
+        base.set(k, t);
+      } else base.set(k, s);
+    } else if (m === undefined || m === b) {
+      // Saved: follows the copy where it moved. What is on screen but not sendable yet (a blank
+      // title, "red, " in the tags) stays.
+      if (m !== undefined && t !== b) draft[k] = form[k];
       base.set(k, t);
-    } else if (t === b) {
-      // Theirs did not move.
-    } else if (m === undefined || m === t || now === undefined) base.set(k, t);
-    else clash = true;
+    } else if (t === m || now === undefined) base.set(k, t);
+    else if (t !== b) clash = true;
   }
   e.draft = draft as D;
   e.base = base;
   if (clash) {
     e.conflict = next;
     e.failures++;
-  } else {
-    // A newer copy that no longer clashes settles an open conflict.
-    e.conflict = null;
-    e.latest = next;
-    if (ours) {
-      e.savedAt = Date.now();
-      if (sent && (!e.errorKeys.size || Object.keys(sent).some((k) => e.errorKeys.has(k)))) {
-        e.error = null;
-        e.errorKeys = new Map();
-      }
-      if (e.editors.size) e.opts.onSaved?.(next);
-    }
+    return;
+  }
+  e.conflict = null;
+  e.latest = next;
+  if (ours) {
+    e.savedAt = Date.now();
+    // A later success ends an action's error; a failed write's ends when its keys are saved (changed).
+    if (sent && !e.errorKeys.size) e.error = null;
+    if (e.editors.size) e.opts.onSaved?.(next);
   }
 }
 
@@ -297,8 +285,8 @@ function stale(err: unknown): boolean {
 function fail<R, D>(e: Entry<R, D>, err: unknown, fields: Fields) {
   const definite = err instanceof ApiError && err.status < 500;
   const now = sendable(e, e.draft);
-  // A refused value already changed back to what is saved leaves nothing to try again.
-  const keys = Object.keys(fields).filter((k) => !definite || now.get(k) !== e.base.get(k));
+  // A refusal holds only while the refused value is on screen: anything newer is sent as usual.
+  const keys = Object.keys(fields).filter((k) => !definite || now.get(k) === json(fields[k]));
   if (Object.keys(fields).length && !keys.length) return;
   e.error = err instanceof ApiError ? apiErrorMessage(err, 'Could not save.') : 'Could not reach the server.';
   e.failures++;
@@ -392,15 +380,6 @@ function retry<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
   });
 }
 
-/** The typing paused: a key typed back to what is saved is no longer touched, and the text
- *  keys go out. */
-function pause<R, D>(e: Entry<R, D>) {
-  const now = sendable(e, e.draft);
-  if (!e.out)
-    for (const k of e.touched) if (now.get(k) !== undefined && now.get(k) === e.base.get(k)) e.touched.delete(k);
-  void send(e, textKeys(e));
-}
-
 const allBut = <R, D>(e: Entry<R, D>) => [...sendable(e, e.draft).keys()].filter((k) => !e.opts.held?.includes(k));
 const textKeys = <R, D>(e: Entry<R, D>) => e.opts.text?.() ?? [];
 
@@ -408,7 +387,6 @@ function close<R, D>(e: Entry<R, D>): Promise<R | null> {
   // Also when Close is already under way: typing meanwhile set a timer, and close sends it.
   clearTimeout(e.timer);
   if (e.closing) return e.closing;
-  e.touched.clear();
   const p = (async () => {
     for (;;) {
       if (e.out) {
@@ -468,7 +446,6 @@ function actions<R, D>(key: string) {
       e.draft = { ...e.draft, ...patch };
       e.edits++;
       for (const k of Object.keys(patch)) {
-        e.touched.add(k);
         e.stamp.set(k, e.edits);
         if (e.errorKeys.has(k) && !e.uncertain) {
           e.error = null;
@@ -476,12 +453,11 @@ function actions<R, D>(key: string) {
         }
       }
       clearTimeout(e.timer);
-      if (textKeys(e).length) e.timer = setTimeout(() => pause(e), PAUSE_MS);
+      if (textKeys(e).length) e.timer = setTimeout(() => void send(e, textKeys(e)), PAUSE_MS);
       changed(e);
     }, undefined),
     save: with_((e, ...keys: string[]) => {
       const named = keys.length ? keys : allBut(e);
-      named.forEach((k) => e.touched.delete(k));
       if (e.uncertain) return retry(e, named);
       if (e.error && !e.errorKeys.size && !unsaved(e, named).length) {
         // An action's error: nothing of the draft to try again.
@@ -496,7 +472,6 @@ function actions<R, D>(key: string) {
         if (typeof document !== 'undefined' && document.activeElement === event.currentTarget) return;
         // On the way to Close without saving: what is being thrown away is not sent.
         if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-discard]')) return;
-        keys.forEach((k) => e.touched.delete(k));
         void send(e, keys);
       },
       undefined,
@@ -531,14 +506,9 @@ function actions<R, D>(key: string) {
     keepMine: with_((e) => {
       const theirs = e.conflict;
       if (!theirs) return;
-      // Keys we did not change follow theirs; ours are sent over their version.
-      const form = e.opts.open(theirs) as Record<string, unknown>;
-      const mine = new Set([...unsaved(e), ...e.touched]);
-      const draft = { ...e.draft } as Record<string, unknown>;
-      for (const k of sendable(e, e.draft).keys()) if (!mine.has(k)) draft[k] = form[k];
-      e.draft = draft as D;
+      // What is on screen is sent over their version.
       e.latest = theirs;
-      e.base = sendable(e, form as D);
+      e.base = sendable(e, e.opts.open(theirs));
       e.conflict = null;
       e.error = null;
       e.errorKeys = new Map();
@@ -558,7 +528,6 @@ function reset<R, D>(e: Entry<R, D>) {
   e.conflict = null;
   e.draft = e.opts.open(e.latest);
   e.base = sendable(e, e.draft);
-  e.touched.clear();
   e.error = null;
   e.errorKeys = new Map();
   e.uncertain = false;
@@ -611,15 +580,17 @@ export function useDraft<R, D extends object>(key: string | null, options: Draft
   return { ...snap, ...act };
 }
 
-/** A copy of the record from elsewhere (a poll, a list): taken in if it is newer. */
+/** A copy of the record from elsewhere (a poll, a list, a window focus): taken in whole if it
+ *  is newer and the draft is settled (nothing unsaved or out, no error, no conflict); otherwise
+ *  ignored, and a clash shows only when our own write is refused with a 409. */
 export function takeDraft<R>(key: string, record: R) {
   const e = entry<R, object>(key);
-  if (!e || !newer(record, e.later ?? e.conflict ?? e.latest)) return;
-  if (e.out) {
-    e.later = record;
-    return;
-  }
-  takeIn(e, record, null, null, false);
+  if (!e || !newer(record, e.latest) || e.out || e.error || e.conflict || e.uncertain) return;
+  // Nothing unsaved, a blank title included (its undefined differs from the saved one).
+  if ([...sendable(e, e.draft)].some(([k, v]) => v !== e.base.get(k))) return;
+  e.latest = record;
+  e.draft = e.opts.open(record);
+  e.base = sendable(e, e.draft);
   changed(e);
 }
 

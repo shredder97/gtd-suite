@@ -137,3 +137,34 @@ describe('an open note', () => {
     expect(host.querySelector('textarea[aria-label="Note"]')).toBe(box);
   });
 });
+
+describe('a note created after its box went', () => {
+  const notesCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0] === '/api/app/notes');
+
+  it('shows up in the grid of active notes, and Archive does not load active notes for it', async () => {
+    window.history.replaceState({}, '', '/app/archive');
+    const { default: Root } = await import('../../Root');
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<Root />);
+    });
+    await settle('Packing');
+    const before = notesCalls().length;
+    await act(async () => {
+      window.dispatchEvent(new Event('notes:created'));
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(notesCalls()).toHaveLength(before);
+
+    await act(async () => {
+      window.history.pushState({}, '', '/app');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await settle('Take a note…');
+    listed = [NOTE, { ...NOTE, id: 2, title: 'Late note', pinned: false }];
+    await act(async () => {
+      window.dispatchEvent(new Event('notes:created'));
+    });
+    await settle('Late note');
+  });
+});

@@ -24,6 +24,11 @@ function keep(text: Text) {
   toast.error('Your note may not have been saved. Its text is back in “Take a note…”.');
 }
 
+/** Fired on window by a create that lands after its box has gone: the grid showing active
+ *  notes, if one is, loads again (never Archive, which the departed box's own callback would). */
+export const NOTE_CREATED = 'notes:created';
+const createdLate = () => window.dispatchEvent(new Event(NOTE_CREATED));
+
 /** Creates still on their way. */
 const creating = new Set<Promise<Note>>();
 
@@ -79,10 +84,8 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
       queueMicrotask(() => {
         const left = text.current;
         if (alive.current || busy.current || (!left.title.trim() && !left.body.trim())) return;
-        // The grid is not told: it may be showing something else now (Archive), and it
-        // loads again when it next shows the notes.
         if (failed.current) keep(left);
-        else create(left).catch(() => keep(left));
+        else create(left).then(createdLate, () => keep(left));
       });
     };
   }, []);
@@ -102,6 +105,7 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
     try {
       const made = await create({ title, body });
       if (alive.current) onCreated(made);
+      else createdLate();
       failed.current = false;
       text.current = { title: '', body: '' };
       setTitle('');

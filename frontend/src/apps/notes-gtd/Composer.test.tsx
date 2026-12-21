@@ -133,7 +133,9 @@ describe('Composer', () => {
     expect(api.createNote).toHaveBeenCalledTimes(1);
   });
 
-  it('a create that lands after the box is gone does not tell the grid (it may show Archive now)', async () => {
+  it('a create that lands after the box is gone does not call its grid (it may show Archive now), but says so on window', async () => {
+    const late = vi.fn();
+    window.addEventListener('notes:created', late);
     const answers: ((n: Note) => void)[] = [];
     api.createNote.mockImplementation(() => new Promise<Note>((r) => answers.push(r)));
     // Close, then gone before the answer.
@@ -156,6 +158,8 @@ describe('Composer', () => {
     expect(answers).toHaveLength(2);
     await act(async () => answers.forEach((r, i) => r({ id: i + 1, title: '', body: 'x' } as Note)));
     expect(onCreated).not.toHaveBeenCalled();
+    expect(late).toHaveBeenCalledTimes(2);
+    window.removeEventListener('notes:created', late);
   });
 
   it('after a failed create, leaving creates nothing and the text is back next time', async () => {

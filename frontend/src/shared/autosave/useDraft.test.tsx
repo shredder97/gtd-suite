@@ -608,7 +608,7 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     expect(h.draft.notes).toBe('C');
   });
 
-  it('a newer copy that settles a conflict ends it, and Use theirs never goes back', async () => {
+  it('a newer copy during a conflict is ignored: the person picks, and Use theirs takes the conflict whole', async () => {
     await mount(<Editor />);
     someone({ notes: 'C' });
     await step(() => {
@@ -618,9 +618,11 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     expect(h.conflict?.version).toBe(2);
     someone({ notes: 'B' });
     await step(() => takeDraft('rec:1', { ...server }));
-    expect(h.conflict).toBeNull();
-    expect(h.status).toBe('saved');
+    expect(h.conflict?.version).toBe(2);
     await step(() => h.useTheirs());
+    expect(h.latest.version).toBe(2);
+    expect(h.draft.notes).toBe('C');
+    await step(() => takeDraft('rec:1', { ...server }));
     expect(h.latest.version).toBe(3);
     expect(h.draft.notes).toBe('B');
   });
@@ -749,7 +751,7 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     expect(sent).toEqual([{ title: 'Mine' }]);
   });
 
-  it('a newer poll answer during a save waits for it; an older one is ignored', async () => {
+  it('a poll answer during a save is ignored; once saved, a newer one is taken and an older one is not', async () => {
     asApplied = true;
     held = hold = gate();
     await mount(<Editor />);
@@ -759,10 +761,12 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     });
     someone({ title: 'Polled' });
     takeDraft('rec:1', { ...server });
-    takeDraft('rec:1', { ...START });
     await tick();
     expect(h.draft.title).toBe('Trip');
     await step(() => held.resolve());
+    expect(h.draft).toMatchObject({ title: 'Trip', notes: 'N' });
+    takeDraft('rec:1', { ...server });
+    await tick();
     expect(h.draft).toMatchObject({ title: 'Polled', notes: 'N' });
     expect(h.latest.version).toBe(3);
     takeDraft('rec:1', { ...START });
@@ -826,6 +830,47 @@ describe('when it goes wrong (rules 11 to 13)', () => {
     });
     await step(() => h.edit({ repeat: '' }));
     await step(() => waiting.resolve());
+    expect(h.error).toBeNull();
+    expect(h.status).toBe('saved');
+    let closed: Rec | null = null;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).not.toBeNull();
+  });
+
+  it('a refusal that arrives after a newer value was typed holds only the refused one: Close sends the newer', async () => {
+    waiting = before = gate();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ repeat: 'every:0' });
+      void h.save('repeat');
+    });
+    await step(() => h.edit({ repeat: 'every:2' }));
+    await step(() => waiting.resolve());
+    expect(h.error).toBeNull();
+    let closed: Rec | null = null;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).not.toBeNull();
+    expect(server.repeat).toBe('every:2');
+  });
+
+  it('a refused value the server comes to hold: Try again finds it saved and the error ends', async () => {
+    write.mockImplementationOnce(async (fields: Record<string, unknown>) => {
+      sent.push({ ...fields });
+      throw new ApiError(400, 'A note needs a title or a body', 'API error 400');
+    });
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: '' });
+      void h.save('notes');
+    });
+    expect(h.retry).toBe(true);
+    someone({ notes: '' });
+    await step(() => takeDraft('rec:1', { ...server }));
+    await step(() => void h.save());
     expect(h.error).toBeNull();
     expect(h.status).toBe('saved');
     let closed: Rec | null = null;
@@ -946,6 +991,24 @@ describe('when it goes wrong (rules 11 to 13)', () => {
     expect(h.status).toBe('saved');
     await step(() => void h.close());
     expect(write).toHaveBeenCalledTimes(3);
+  });
+
+  it('Keep mine sends what is on screen, also a value changed back to the original', async () => {
+    await mount(<Editor />);
+    someone({ notes: 'C' });
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    expect(h.status).toBe('conflict');
+    await step(() => {
+      h.edit({ notes: 'Pack' });
+      h.leave({ currentTarget: null }, 'notes');
+    });
+    await step(() => h.keepMine());
+    expect(server.notes).toBe('Pack');
+    expect(h.draft.notes).toBe('Pack');
+    expect(h.status).toBe('saved');
   });
 
   it('typing while a reload is out is kept and sent by its own save', async () => {
@@ -1069,6 +1132,24 @@ describe('a write that failed with no answer (uncertain)', () => {
     expect(flushed).toBe(false);
     await step(() => void h.save());
     expect(server.notes).toBe('B');
+    expect(h.status).toBe('saved');
+  });
+
+  it('a refresh while it is uncertain is ignored, so a change back survives and Try again sends it', async () => {
+    landsThenFails();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => {
+      h.edit({ notes: 'Pack' });
+      h.leave({ currentTarget: null }, 'notes');
+    });
+    await step(() => takeDraft('rec:1', { ...server }));
+    expect(h.draft.notes).toBe('Pack');
+    await step(() => void h.save());
+    expect(server.notes).toBe('Pack');
     expect(h.status).toBe('saved');
   });
 
