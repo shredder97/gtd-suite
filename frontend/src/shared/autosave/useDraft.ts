@@ -282,12 +282,13 @@ function stale(err: unknown): boolean {
   return !(d && typeof d === 'object' && ('list_changed' in d || 'brain_gone' in d));
 }
 
-function fail<R, D>(e: Entry<R, D>, err: unknown, fields: Fields) {
+/** `at`: the edit count when the failed request was made. */
+function fail<R, D>(e: Entry<R, D>, err: unknown, fields: Fields, at = e.edits) {
   const definite = err instanceof ApiError && err.status < 500;
-  const now = sendable(e, e.draft);
-  // A refusal holds only while the refused value is on screen: anything newer is sent as usual.
-  const keys = Object.keys(fields).filter((k) => !definite || now.get(k) === json(fields[k]));
-  if (Object.keys(fields).length && !keys.length) return;
+  // A refusal holds only while the screen is what was sent (the server may refuse a mix of
+  // fields): after any edit, what is there now is sent as usual.
+  if (definite && e.edits !== at) return;
+  const keys = Object.keys(fields);
   e.error = err instanceof ApiError ? apiErrorMessage(err, 'Could not save.') : 'Could not reach the server.';
   e.failures++;
   // An action's failure (no keys) leaves a failed write's keys, and its Try again, as they are.
@@ -324,13 +325,13 @@ async function attempt<R, D>(e: Entry<R, D>, req: Req<R>): Promise<boolean> {
         try {
           takeIn(e, await e.opts.reload(e.latest), null, null, false);
         } catch (again) {
-          fail(e, again, fields);
+          fail(e, again, fields, req.at);
           return false;
         }
         if (e.conflict) return false;
         continue;
       }
-      fail(e, err, fields);
+      fail(e, err, fields, req.at);
       return false;
     }
   }
@@ -364,16 +365,24 @@ function retry<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
       fail(e, err, {});
       return false;
     }
-    // Each failed key: the server holds what we sent (it landed: saved), what was saved before
-    // (it did not: sent again), or something else (someone else's: takeIn makes it a conflict).
-    // Without a reload nothing is known: sent again.
+    // Each key the failed write sent, whatever the draft shows now: the server holds what we
+    // sent (it landed: saved), what was saved before (it did not: sent again), or something
+    // else (someone else's: a conflict). Without a reload nothing is known: sent again.
     const theirs = next === null ? null : sendable(e, e.opts.open(next));
+    let clash = false;
     for (const [k, s] of e.errorKeys) {
+      const t = theirs?.get(k);
       if (!theirs) e.base.set(k, undefined);
-      else if (theirs.get(k) === s) e.base.set(k, s);
+      else if (t === s) e.base.set(k, s);
+      else if (t !== e.base.get(k)) clash = true;
     }
     e.uncertain = false;
     e.errorKeys = new Map();
+    if (clash && next !== null) {
+      e.conflict = next;
+      e.failures++;
+      return false;
+    }
     if (next !== null) takeIn(e, next, null, null, false);
     const req = request(e, keys);
     return e.conflict ? false : req ? attempt(e, req) : true;
@@ -397,7 +406,8 @@ function close<R, D>(e: Entry<R, D>): Promise<R | null> {
       if (e.conflict || e.uncertain || e.errorKeys.size) return null;
       const keys = unsaved(e);
       if (!keys.length) return e.latest;
-      if (!(await send(e, keys))) return null;
+      // A failure that leaves nothing standing (a refusal of a value since changed) goes round again.
+      await send(e, keys);
     }
   })();
   e.closing = p;
@@ -447,10 +457,11 @@ function actions<R, D>(key: string) {
       e.edits++;
       for (const k of Object.keys(patch)) {
         e.stamp.set(k, e.edits);
-        if (e.errorKeys.has(k) && !e.uncertain) {
-          e.error = null;
-          e.errorKeys = new Map();
-        }
+      }
+      // Any edit ends a refusal: the server may have refused the fields together (a title or a body).
+      if (e.errorKeys.size && !e.uncertain) {
+        e.error = null;
+        e.errorKeys = new Map();
       }
       clearTimeout(e.timer);
       if (textKeys(e).length) e.timer = setTimeout(() => void send(e, textKeys(e)), PAUSE_MS);
@@ -480,7 +491,8 @@ function actions<R, D>(key: string) {
     run: with_((e, action: (latest: R) => Promise<R>) => {
       const { failures, discards } = e;
       return queue(e, async () => {
-        if (e.conflict || e.failures !== failures || e.discards !== discards) return false;
+        // Uncertain: Try again comes first, or a reload here could replace what is on screen.
+        if (e.conflict || e.uncertain || e.failures !== failures || e.discards !== discards) return false;
         try {
           takeIn(e, await action(e.latest), {}, null, true);
           return true;
@@ -586,8 +598,8 @@ export function useDraft<R, D extends object>(key: string | null, options: Draft
 export function takeDraft<R>(key: string, record: R) {
   const e = entry<R, object>(key);
   if (!e || !newer(record, e.latest) || e.out || e.error || e.conflict || e.uncertain) return;
-  // Nothing unsaved, a blank title included (its undefined differs from the saved one).
-  if ([...sendable(e, e.draft)].some(([k, v]) => v !== e.base.get(k))) return;
+  // The screen is exactly the record: nothing unsaved, no blank title, no space just typed.
+  if (json(e.draft) !== json(e.opts.open(e.latest))) return;
   e.latest = record;
   e.draft = e.opts.open(record);
   e.base = sendable(e, e.draft);

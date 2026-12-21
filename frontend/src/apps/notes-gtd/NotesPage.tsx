@@ -1,7 +1,7 @@
 // Notes GTD — the grid: the composer, search and tag filters, then the notes, pinned
 // first (Keep's way). Archive is the same page over archived notes. It loads again
 // whenever the window comes back into focus, so what an agent wrote shows up.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, apiErrorMessage } from '../../core/api/client';
 import SearchInput from '../../shared/search/SearchInput';
@@ -31,9 +31,13 @@ export function NotesPage({ status }: { status: Note['status'] }) {
   const { id } = useParams();
   const openId = id ? Number(id) : null;
 
+  // Only the latest load's answer is shown: an older, slower one never undoes it.
+  const loads = useRef(0);
   const load = useCallback(() => {
+    const n = ++loads.current;
     listNotes({ q, tag, status }).then(
       (page) => {
+        if (n !== loads.current) return;
         setNotes(page.notes);
         setNext(page.next_offset);
         setError('');

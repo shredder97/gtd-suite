@@ -627,6 +627,14 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     expect(h.draft.notes).toBe('B');
   });
 
+  it('a space just typed at the end of the title keeps a newer copy out', async () => {
+    await mount(<Editor />);
+    await step(() => h.edit({ title: 'Trip ' }));
+    someone({ notes: 'Theirs' });
+    await step(() => takeDraft('rec:1', { ...server }));
+    expect(h.draft.title).toBe('Trip ');
+  });
+
   it('typed away and back before the pause: a newer copy from elsewhere is taken in, not a conflict', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
     await mount(<Editor />);
@@ -801,24 +809,25 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
 });
 
 describe('when it goes wrong (rules 11 to 13)', () => {
-  it('a refused repeat, then a good notes save: the error stays until the repeat is edited', async () => {
+  it('a refused repeat: any edit ends the refusal, and Close sends the repeat again with the rest', async () => {
     await mount(<Editor />);
     await step(() => {
       h.edit({ repeat: 'every:0' });
       void h.save('repeat');
     });
     expect(h.status).toBe('error');
-    await step(() => {
-      h.edit({ notes: 'N' });
-      void h.save('notes');
-    });
-    expect(server.notes).toBe('N');
-    expect(h.status).toBe('error');
     expect(h.error).toBe('Every must be at least 1');
-    expect(h.draft.repeat).toBe('every:0');
-    await step(() => h.edit({ repeat: 'every:2' }));
+    await step(() => h.edit({ notes: 'N' }));
     expect(h.error).toBeNull();
     expect(h.status).toBe('dirty');
+    let closed: Rec | null = START;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).toBeNull();
+    expect(sent.at(-1)).toMatchObject({ notes: 'N', repeat: 'every:0' });
+    expect(h.error).toBe('Every must be at least 1');
+    expect(h.draft.repeat).toBe('every:0');
   });
 
   it('a refusal that arrives after the value was changed back leaves no error', async () => {
@@ -878,6 +887,52 @@ describe('when it goes wrong (rules 11 to 13)', () => {
       closed = await h.close();
     });
     expect(closed).not.toBeNull();
+  });
+
+  /** The next write waits for `waiting`, then is refused as a note with neither title nor body. */
+  function refusedLater() {
+    waiting = gate();
+    write.mockImplementationOnce(async (fields: Record<string, unknown>) => {
+      sent.push({ ...fields });
+      await waiting.promise;
+      throw new ApiError(400, 'A note needs a title or a body', 'API error 400');
+    });
+  }
+
+  it('a refusal of fields together ends when another field is typed before it arrives', async () => {
+    refusedLater();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: '' });
+      void h.save('notes');
+    });
+    await step(() => h.edit({ title: 'Named' }));
+    await step(() => waiting.resolve());
+    expect(h.error).toBeNull();
+    let closed: Rec | null = null;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).not.toBeNull();
+    expect(server).toMatchObject({ title: 'Named', notes: '' });
+  });
+
+  it('Close whose own send is refused after the value changed goes round again and sends the new value', async () => {
+    refusedLater();
+    await mount(<Editor />);
+    await step(() => h.edit({ notes: '' }));
+    let closed: Promise<Rec | null> = Promise.resolve(null);
+    await step(() => {
+      closed = h.close();
+    });
+    await step(() => h.edit({ notes: 'fixed' }));
+    await step(() => waiting.resolve());
+    let done: Rec | null = null;
+    await step(async () => {
+      done = await closed;
+    });
+    expect(done).not.toBeNull();
+    expect(server.notes).toBe('fixed');
   });
 
   it('offline: the values stay unsaved and trying again sends them', async () => {
@@ -1151,6 +1206,41 @@ describe('a write that failed with no answer (uncertain)', () => {
     await step(() => void h.save());
     expect(server.notes).toBe('Pack');
     expect(h.status).toBe('saved');
+  });
+
+  it('an action while it is uncertain is refused at once, so its reload cannot replace a change back', async () => {
+    landsThenFails();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => h.edit({ notes: 'Pack' }));
+    let pinned = true;
+    await step(async () => {
+      pinned = await h.run((latest) => action(latest, { status: 'next' }));
+    });
+    expect(pinned).toBe(false);
+    expect(action).not.toHaveBeenCalled();
+    expect(h.draft.notes).toBe('Pack');
+    await step(() => void h.save());
+    expect(server.notes).toBe('Pack');
+  });
+
+  it('changed back after a lost answer, and someone else changed it since: Try again is a conflict', async () => {
+    landsThenFails();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => h.edit({ notes: 'Pack' }));
+    someone({ notes: 'C' });
+    await step(() => void h.save());
+    expect(h.status).toBe('conflict');
+    expect(h.draft.notes).toBe('Pack');
+    expect(server.notes).toBe('C');
+    expect(sent).toEqual([{ notes: 'B' }]);
   });
 
   it('nothing queued behind it is sent: not a second save of the field, not typing while Close waited', async () => {

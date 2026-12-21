@@ -168,3 +168,35 @@ describe('a note created after its box went', () => {
     await settle('Late note');
   });
 });
+
+describe('loading the grid', () => {
+  it('an older, slower list answer never replaces a newer one', async () => {
+    let first = true;
+    let late!: () => void;
+    fetchMock.mockImplementation(async (url: string) => {
+      const path = String(url).split('?')[0];
+      const { status, body } = answer(path);
+      if (path === '/api/app/notes' && first) {
+        first = false;
+        await new Promise<void>((r) => (late = r));
+      }
+      return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    });
+    const { default: Root } = await import('../../Root');
+    root = createRoot(host);
+    await act(async () => {
+      root!.render(<Root />);
+    });
+    await settle('Take a note…');
+    listed = [NOTE, { ...NOTE, id: 2, title: 'Newer note', pinned: false }];
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await settle('Newer note');
+    await act(async () => {
+      late();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(host.textContent).toContain('Newer note');
+  });
+});
