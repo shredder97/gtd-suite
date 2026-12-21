@@ -41,6 +41,8 @@ export interface Draft<R, D> {
   latest: R;
   status: AutoSaveStatus;
   error: string | null;
+  /** The error is a failed save of the draft, which `save()` sends again; an action's is not. */
+  retry: boolean;
   /** Their copy, while it clashes with ours. */
   conflict: R | null;
   edit: (patch: Partial<D>) => void;
@@ -62,6 +64,7 @@ interface Snap<R, D> {
   latest: R;
   status: AutoSaveStatus;
   error: string | null;
+  retry: boolean;
   conflict: R | null;
 }
 
@@ -151,7 +154,14 @@ function statusOf<R, D>(e: Entry<R, D>): AutoSaveStatus {
 }
 
 function changed<R, D>(e: Entry<R, D>) {
-  e.snap = { draft: e.draft, latest: e.latest, status: statusOf(e), error: e.error, conflict: e.conflict };
+  e.snap = {
+    draft: e.draft,
+    latest: e.latest,
+    status: statusOf(e),
+    error: e.error,
+    retry: e.errorKeys.size > 0,
+    conflict: e.conflict,
+  };
   listeners.get(e.key)?.forEach((l) => l());
 }
 
@@ -185,7 +195,7 @@ function create<R, D>(key: string, opts: DraftOptions<R, D>): Entry<R, D> {
     snap: undefined as unknown as Snap<R, D>,
   };
   e.base = sendable(e, draft);
-  e.snap = { draft, latest: record, status: 'saved', error: null, conflict: null };
+  e.snap = { draft, latest: record, status: 'saved', error: null, retry: false, conflict: null };
   drafts.set(key, e as unknown as AnyEntry);
   return e;
 }

@@ -133,15 +133,19 @@ export function NoteEditor({ note: opened, onClose, onChanged }: Props) {
             {archived ? 'Restore' : 'Archive'}
           </button>
           <span className="ml-auto flex flex-wrap items-center gap-x-2 text-xs text-muted">
-            <SaveStatus
-              status={d.status}
-              errorMessage={d.error}
-              onRetry={() => void d.save()}
-              onDiscard={() => {
-                d.discard();
-                onClose();
-              }}
-            />
+            {/* While the conflict note asks, it is the one announcement: no second voice. */}
+            {!d.conflict && (
+              <SaveStatus
+                status={d.status}
+                errorMessage={d.error}
+                // A failed Pin, Colour or Archive is pressed again; Try again only re-sends text.
+                onRetry={d.retry ? () => void d.save() : undefined}
+                onDiscard={() => {
+                  d.discard();
+                  onClose();
+                }}
+              />
+            )}
             <span>{editedBy(note)}</span>
           </span>
         </div>

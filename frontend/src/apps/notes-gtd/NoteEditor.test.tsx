@@ -126,3 +126,31 @@ describe('NoteEditor conflicts', () => {
     });
   });
 });
+
+describe('NoteEditor status line', () => {
+  it('a conflict is announced once, by the conflict note', async () => {
+    api.updateNote.mockRejectedValueOnce(new ApiError(409, 'changed', 'API error 409: changed'));
+    api.getNote.mockResolvedValueOnce(THEIRS);
+    await editBody('Pack light');
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    expect(host.querySelector('[aria-live]')).toBeNull();
+  });
+
+  it('offers no Try again after a failed Pin, and Try again re-sends failed text', async () => {
+    api.updateNote.mockRejectedValueOnce(new TypeError('offline'));
+    await act(async () => {
+      button('Pin')!.click();
+    });
+    expect(host.querySelector('[aria-live]')?.textContent).toBe('Not saved — Could not reach the server.');
+    expect(button('Try again')).toBeUndefined();
+
+    api.updateNote.mockRejectedValueOnce(new TypeError('offline'));
+    await editBody('Pack light');
+    api.updateNote.mockResolvedValueOnce({ ...NOTE, body: 'Pack light', version: 2 });
+    await act(async () => {
+      button('Try again')!.click();
+    });
+    expect(api.updateNote).toHaveBeenLastCalledWith(3, { body: 'Pack light', version: 1 });
+    expect(host.querySelector('[aria-live]')?.textContent).toBe('All changes saved');
+  });
+});
