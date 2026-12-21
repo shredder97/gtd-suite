@@ -255,7 +255,7 @@ export function AddCard({
       if (sent !== null) setTitle((now) => (now === sent ? rest : now));
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not add the card.'));
-      const left = titles.slice(added).join('\n');
+      const left = [...titles.slice(added), ...(rest ? [rest] : [])].join('\n');
       setTitle((now) => (sent !== null ? (now === sent ? left : now) : now.trim() ? `${now}\n${left}` : left));
     } finally {
       sending.current = false;

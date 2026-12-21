@@ -133,6 +133,18 @@ it('a box over 50 lines sends 50 and keeps the rest', async () => {
   expect(host.querySelector('textarea')!.value).toBe('Card 51\nCard 52');
 });
 
+it('a box over 50 lines that fails part way keeps the failed line and everything after it', async () => {
+  await render(<AddCard board={BOARD} column={COLUMN} onAdded={async () => null} setError={() => {}} />);
+  await act(async () => button('+ Add a card').click());
+  api.createCard.mockResolvedValue({});
+  api.createCard.mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(500, null, 'boom'));
+  const lines = Array.from({ length: 52 }, (_, i) => `Card ${i + 1}`);
+  await type(host.querySelector('textarea')!, lines.join('\n'));
+  await submit(host.querySelector('textarea')!);
+  expect(api.createCard).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('textarea')!.value).toBe(lines.slice(1).join('\n'));
+});
+
 it("a column's name is not saved or closed when only the window loses focus", async () => {
   const onClose = vi.fn();
   await render(<ColumnName column={COLUMN} onSaved={() => {}} onClose={onClose} />);
