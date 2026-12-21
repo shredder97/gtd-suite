@@ -3,6 +3,7 @@
 // The board's filters apply here too.
 import { useMemo, useState } from 'react';
 import { apiErrorMessage } from '../../core/api/client';
+import { savedRecord } from '../../shared/autosave/useDraft';
 import { moveCard, updateCard } from './api';
 import type { Board, Card } from './types';
 import { AvatarStack, day, savedFirst } from './ui';
@@ -96,9 +97,11 @@ export function CardTableView({
                     disabled={board.status !== 'active'}
                     onChange={() =>
                       void write(() =>
-                        savedFirst(`card:${c.id}`).then(() =>
-                          updateCard(c.id, { completed: !c.completed, version: c.version }),
-                        ),
+                        // On the version its own edits just saved, if they moved it past this row's.
+                        savedFirst(`card:${c.id}`).then(() => {
+                          const saved = savedRecord<Card>(`card:${c.id}`)?.version ?? 0;
+                          return updateCard(c.id, { completed: !c.completed, version: Math.max(c.version, saved) });
+                        }),
                       )
                     }
                   />

@@ -190,7 +190,9 @@ const DOCK: DockEntry[] = [
   { tool: 'vault', title: 'Docs', enabled: false },
   { tool: 'chat', title: 'Chat', enabled: false },
 ];
-const tools = (dock: DockEntry[]) => <ToolsEditor projectId={1} dock={dock} onSaved={() => {}} onClose={() => {}} />;
+const tools = (dock: DockEntry[], rev = 1) => (
+  <ToolsEditor projectId={1} dock={dock} rev={rev} onSaved={() => {}} onClose={() => {}} />
+);
 const ticks = () => [...host.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
 
 it('Change tools opened again shows the dock as it is now, not as it was last saved', async () => {
@@ -202,7 +204,7 @@ it('Change tools opened again shows the dock as it is now, not as it was last sa
   await render(null);
   // Meanwhile the + tile turns Docs on.
   const now = [DOCK[0], { ...DOCK[1], enabled: true }, { ...DOCK[2], enabled: true }];
-  await render(tools(now));
+  await render(tools(now, 2));
   expect(ticks().map((t) => t.checked)).toEqual([true, true, true]);
   await act(async () => ticks()[0].click());
   expect(api.setDock).toHaveBeenLastCalledWith(1, [{ ...DOCK[0], enabled: false }, now[1], now[2]]);
@@ -216,4 +218,33 @@ it('a blank tool name keeps the saved one, and the other changes still save', as
   await act(async () => ticks()[1].click());
   expect(api.setDock).toHaveBeenCalledWith(1, [DOCK[0], { ...DOCK[1], enabled: true }, DOCK[2]]);
   expect(name.value).toBe('Message Board');
+});
+
+it('a tool turned on while Change tools is open stays on when another is ticked', async () => {
+  api.setDock.mockImplementation(async (_id: number, dock: DockEntry[]) => dock);
+  await render(tools(DOCK));
+  // A rename not saved yet, then the + tile turns Docs on and the page loads again.
+  await type(host.querySelector<HTMLInputElement>('[aria-label="Tool name"]')!, 'News');
+  await render(tools([DOCK[0], { ...DOCK[1], enabled: true }, DOCK[2]], 2));
+  await act(async () => ticks()[2].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, [
+    { ...DOCK[0], title: 'News' },
+    { ...DOCK[1], enabled: true },
+    { ...DOCK[2], enabled: true },
+  ]);
+  expect(ticks().map((t) => t.checked)).toEqual([true, true, true]);
+});
+
+it('a failed tools edit left behind is there to try again when Change tools opens again', async () => {
+  api.setDock.mockRejectedValueOnce(new ApiError(422, null, 'Refused.'));
+  await render(tools(DOCK));
+  await act(async () => ticks()[2].click());
+  // The page changes: the editor goes with its edit unsaved.
+  await render(null);
+  await act(() => new Promise((r) => setTimeout(r)));
+  await render(tools(DOCK, 2));
+  expect(ticks()[2].checked).toBe(true);
+  api.setDock.mockImplementation(async (_id: number, dock: DockEntry[]) => dock);
+  await act(async () => button('Try again').click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, [DOCK[0], DOCK[1], { ...DOCK[2], enabled: true }]);
 });

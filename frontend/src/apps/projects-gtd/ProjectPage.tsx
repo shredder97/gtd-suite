@@ -2,7 +2,7 @@
 // and the ••• menu on top, its description, dates and status, the latest activity,
 // the next actions of the Todo project it is the home of (when it is one's), then a
 // card for each tool with a live preview, and the dashed "+" that adds one.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ConflictNote } from '../../shared/autosave/ConflictNote';
 import { SaveStatus } from '../../shared/autosave/SaveStatus';
 import { useDraft } from '../../shared/autosave/useDraft';
@@ -207,32 +207,53 @@ const PREVIEW: Record<Tool, (p: { project: Project }) => React.JSX.Element> = {
   kanban_board: CardPreview,
 };
 
+/** Every load of a project page, across visits: orders copies of a dock (ToolsEditor's `rev`). */
+let pageLoads = 0;
+
 /** The project's tools: on or off, renamed, in order (••• → Change tools, and the + tile). The
  *  whole list is one entry: a tick or a move saves at once, a name on leaving it. */
 export function ToolsEditor({
   projectId,
   dock,
+  rev,
   onSaved,
   onClose,
 }: {
   projectId: number;
   dock: DockEntry[];
+  /** Which load of the page `dock` came from: the dock has no version, so this orders copies. */
+  rev: number;
   onSaved: () => void;
   onClose: () => void;
 }) {
-  // The dock as it was when the editor opened: it has no version, so each answer replaces it.
-  const [opened] = useState(() => ({ dock }));
-  // This opening's own draft (no key): without a version, a copy kept from an earlier opening
-  // could not tell it is older than the dock shown now, and would put back what changed since.
-  const d = useDraft<{ dock: DockEntry[] }, { dock: DockEntry[] }>(null, {
-    record: opened,
+  // Each answer keeps the rev of the load it went onto, so a later load is the newer copy.
+  const record = useMemo(() => ({ dock, rev }), [dock, rev]);
+  const shown = useRef(record);
+  useEffect(() => {
+    shown.current = record;
+  });
+  const d = useDraft<{ dock: DockEntry[]; rev: number }, { dock: DockEntry[] }>(`dock:${projectId}`, {
+    record,
     open: (r) => ({ dock: r.dock }),
     payload: (f) => ({ dock: f.dock.map((t) => ({ ...t, title: t.title.trim() })) }),
-    // A blank name keeps the one saved (the server needs one), and the answer shows it.
-    write: async (fields, latest) => {
-      const saved = (tool: Tool) => latest.dock.find((t) => t.tool === tool)?.title ?? '';
-      const next = (fields.dock as DockEntry[]).map((t) => (t.title ? t : { ...t, title: saved(t.tool) }));
-      return { dock: await setDock(projectId, next) };
+    // Only what the person changed since it opened goes onto the newest dock known, so a tool
+    // turned on meanwhile (the + tile) stays on. A blank name keeps the saved one.
+    write: async (fields, latest, opened) => {
+      const base = shown.current.rev > latest.rev ? shown.current : latest;
+      const mine = fields.dock as DockEntry[];
+      const tools = (list: DockEntry[]) => list.map((t) => t.tool);
+      const moved = tools(mine).join() !== tools(opened.dock).join();
+      const order = moved ? tools(mine) : tools(base.dock);
+      const next = [...order, ...tools(base.dock).filter((t) => !order.includes(t))].flatMap((tool) => {
+        const t = base.dock.find((x) => x.tool === tool);
+        const m = mine.find((x) => x.tool === tool);
+        const o = opened.dock.find((x) => x.tool === tool);
+        if (!t) return [];
+        if (!m || !o) return [t];
+        const enabled = m.enabled !== o.enabled ? m.enabled : t.enabled;
+        return [{ ...t, enabled, title: m.title && m.title !== o.title ? m.title : t.title }];
+      });
+      return { dock: await setDock(projectId, next), rev: base.rev };
     },
     settle: () => ['dock'],
     onSaved,
@@ -482,6 +503,7 @@ export function ProjectPage() {
     getMuted({ project_id: id }).then(setQuietHere, () => {});
   }, [id]);
   const [tools, setTools] = useState(false);
+  const [loads, setLoads] = useState(0);
   const [dates, setDates] = useState(false);
   const [using, setUsing] = useState(false);
   const [error, setError] = useState('');
@@ -490,7 +512,10 @@ export function ProjectPage() {
   const load = useCallback(() => {
     getProject(id).then(
       // An open name and description take a newer copy when nothing there is unsaved (useDraft).
-      (p) => setProject(p),
+      (p) => {
+        setProject(p);
+        setLoads(++pageLoads);
+      },
       (e) => setError(apiErrorMessage(e, 'Could not load this project.')),
     );
     getActivity({ project_id: id }).then(
@@ -667,7 +692,9 @@ export function ProjectPage() {
         )}
         {project.status === 'active' && <NeedleBox projectId={id} latest={project.needle} onMoved={load} />}
 
-        {tools && <ToolsEditor projectId={id} dock={project.dock} onSaved={load} onClose={() => setTools(false)} />}
+        {tools && (
+          <ToolsEditor projectId={id} dock={project.dock} rev={loads} onSaved={load} onClose={() => setTools(false)} />
+        )}
 
         {project.spotlight.length > 0 && (
           <section aria-label="Spotlight" className="mt-6">

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ConflictNote } from '../../shared/autosave/ConflictNote';
 import { SaveStatus } from '../../shared/autosave/SaveStatus';
 import { useDraft } from '../../shared/autosave/useDraft';
@@ -15,24 +15,16 @@ interface RowProps {
   onChanged: (archived: boolean) => void;
   /** Which drafts a check-off on the card or to-do saves first (`flushDrafts`). */
   group: string;
-  /** While the form is open, its Close without saving is here: archiving the checklist calls it. */
-  discards?: Set<() => void>;
   extra?: ReactNode;
 }
 
-export function SubtaskRow({ step, readOnly, onToggle, onChanged, group, discards, extra }: RowProps) {
+export function SubtaskRow({ step, readOnly, onToggle, onChanged, group, extra }: RowProps) {
   // The step as it was when the form opened: its version is the one each save names first.
   const [opened, setOpened] = useState<Item | null>(null);
   if (opened && !readOnly)
     return (
       <li>
-        <SubtaskForm
-          step={opened}
-          group={group}
-          discards={discards}
-          close={() => setOpened(null)}
-          onChanged={onChanged}
-        />
+        <SubtaskForm step={opened} group={group} close={() => setOpened(null)} onChanged={onChanged} />
       </li>
     );
   return (
@@ -79,10 +71,9 @@ interface StepForm {
 function SubtaskForm({
   step,
   group,
-  discards,
   close,
   onChanged,
-}: Pick<RowProps, 'step' | 'onChanged' | 'group' | 'discards'> & { close: () => void }) {
+}: Pick<RowProps, 'step' | 'onChanged' | 'group'> & { close: () => void }) {
   const { people } = usePeople();
   const original = step.assignees.map(personId);
   const d = useDraft<Item, StepForm>(`step:${step.id}`, {
@@ -107,14 +98,10 @@ function SubtaskForm({
     settle: (_, sent) => ('assignee_ids' in sent ? ['assignee_ids'] : []),
     group,
   });
-  const { discard } = d;
-  useEffect(() => {
-    discards?.add(discard);
-    return () => void discards?.delete(discard);
-  }, [discards, discard]);
   const choices: { id: number | 'me'; name: string }[] = people.map((p) => ({ id: personId(p), name: p.name }));
   if (!choices.some((c) => c.id === 'me') && !original.includes('me')) choices.push({ id: 'me', name: 'Me' });
-  for (const p of step.assignees) {
+  // Who it opened with, and anyone a reload brought in since: each still sent, so each shown.
+  for (const p of [...step.assignees, ...d.latest.assignees]) {
     if (!choices.some((c) => c.id === personId(p))) choices.push({ id: personId(p), name: p.name });
   }
   const ids = d.draft.assignee_ids;

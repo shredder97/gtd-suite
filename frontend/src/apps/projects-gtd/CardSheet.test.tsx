@@ -440,6 +440,30 @@ describe('CardSheet named checklists', () => {
     expect(api.updateItem).toHaveBeenCalledTimes(1);
   });
 
+  it('never sends a blank title, and the subtask keeps its name', async () => {
+    await openThread();
+    const title = await editStep('Prime');
+    await type(title, '  ');
+    await act(async () => title.blur());
+    await action('Close');
+    expect(host.querySelector('[aria-label="Subtask title"]')).toBeNull();
+    expect(api.updateItem).not.toHaveBeenCalled();
+    expect((await editStep('Prime')).value).toBe('Prime');
+  });
+
+  it('shows a person a reload brought in that the cached people list does not have', async () => {
+    await openThread();
+    const title = await editStep('Flat task');
+    await type(title, 'My edit');
+    const lee: Person = { id: 7, name: 'Lee', kind: 'person', color: '', status: 'active' };
+    api.updateItem.mockRejectedValueOnce(new ApiError(409, null, 'Conflict'));
+    api.getItem.mockResolvedValueOnce({ recording: { ...flat, version: 8, assignees: [lee] } });
+    api.updateItem.mockResolvedValueOnce({ ...flat, title: 'My edit', version: 9, assignees: [lee] });
+    await act(async () => title.blur());
+    const box = [...title.closest('form')!.querySelectorAll('label')].find((l) => l.textContent === 'Lee');
+    expect(box?.querySelector('input')?.checked).toBe(true);
+  });
+
   it('archives without confirmation and refreshes the board and thread', async () => {
     const reload = vi.fn(async () => null);
     await openThread(reload);
@@ -614,6 +638,95 @@ describe('CardSheet named checklists', () => {
     expect(box.value).toBe('');
   });
 
+  it('a refused new label follows its box: corrected it is what Close sends, emptied it is dropped', async () => {
+    const box = host.querySelector<HTMLInputElement>('[aria-label="New label"]')!;
+    api.updateCard.mockRejectedValueOnce(new ApiError(422, null, 'Label not found: 99'));
+    await type(box, '99');
+    await submit(box);
+    api.updateCard.mockResolvedValueOnce({ ...CARD, labels: [{ id: 3, name: 'Urgent', color: 'red' }], version: 2 });
+    await type(box, 'Urgent ');
+    await act(async () => button('Close').click());
+    expect(api.updateCard).toHaveBeenLastCalledWith(1, { labels: ['Urgent'], version: 1 });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    // Emptied instead: nothing more is sent, and Close closes.
+    resetDrafts();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<CardSheet card={CARD} board={BOARD} onClose={onClose} reload={async () => null} />);
+    });
+    const again = host.querySelector<HTMLInputElement>('[aria-label="New label"]')!;
+    api.updateCard.mockReset().mockRejectedValueOnce(new ApiError(422, null, 'Label not found: 99'));
+    await type(again, '99');
+    await submit(again);
+    await type(again, '');
+    await act(async () => button('Close').click());
+    expect(api.updateCard).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('a refused new label left behind is back in its box when the card opens again', async () => {
+    api.updateCard.mockRejectedValueOnce(new ApiError(422, null, 'Label not found: 99'));
+    const box = host.querySelector<HTMLInputElement>('[aria-label="New label"]')!;
+    await type(box, '99');
+    await submit(box);
+    act(() => root.unmount());
+    await act(() => new Promise((r) => setTimeout(r)));
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<CardSheet card={CARD} board={BOARD} onClose={onClose} reload={async () => null} />);
+    });
+    expect(host.querySelector<HTMLInputElement>('[aria-label="New label"]')!.value).toBe('99');
+  });
+
+  it('a label picked while a new one is being made does not drop the new one', async () => {
+    const board = { ...BOARD, labels: [{ id: 7, name: 'Blue', color: 'blue' }] };
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(<CardSheet card={CARD} board={board} onClose={onClose} reload={async () => null} />);
+    });
+    let made!: (c: Card) => void;
+    api.updateCard.mockReturnValueOnce(new Promise<Card>((r) => (made = r)));
+    const box = host.querySelector<HTMLInputElement>('[aria-label="New label"]')!;
+    await type(box, 'Late');
+    await submit(box);
+    await act(async () => button('Blue').click());
+    await act(async () => made({ ...CARD, labels: [{ id: 8, name: 'Late', color: 'green' }], version: 2 }));
+    expect(api.updateCard.mock.calls).toEqual([[1, { labels: ['Late'], version: 1 }]]);
+    api.updateCard.mockResolvedValueOnce({ ...CARD, version: 3 });
+    await act(async () => button('Blue').click());
+    expect(api.updateCard).toHaveBeenLastCalledWith(1, { labels: [8, 7], version: 2 });
+  });
+
+  it('the table completes a card on the version its own edit just saved', async () => {
+    let saved!: (c: Card) => void;
+    api.updateCard.mockReturnValueOnce(new Promise<Card>((r) => (saved = r)));
+    await editNotes('B');
+    // The sheet goes (the page changed) with the notes still on their way.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () =>
+      root.render(
+        <CardTableView
+          board={BOARD}
+          cards={[CARD]}
+          today="2026-12-21"
+          onOpen={() => {}}
+          reload={async () => null}
+          setError={() => {}}
+        />,
+      ),
+    );
+    api.updateCard.mockResolvedValueOnce({ ...CARD, notes: 'B', completed: true, version: 3 });
+    await act(async () => host.querySelector<HTMLInputElement>('[aria-label="Done: T"]')!.click());
+    await act(async () => saved({ ...CARD, notes: 'B', version: 2 }));
+    expect(api.updateCard.mock.calls).toEqual([
+      [1, { notes: 'B', version: 1 }],
+      [1, { completed: true, version: 2 }],
+    ]);
+  });
+
   it('groups named and flat steps with separate progress, and hides checked steps across lists', async () => {
     await openThread();
     const named = host.querySelector('section[aria-label="Preparation"]')!;
@@ -728,6 +841,25 @@ describe('CardSheet named checklists', () => {
     await act(async () => button('Archive').click());
     confirm.mockRestore();
     expect(host.querySelector('section[aria-label="Preparation"]')).toBeNull();
+    api.moveCard.mockResolvedValueOnce({ ...CARD, column_id: 2, version: 2 });
+    await act(async () => button('Done').click());
+    expect(api.moveCard).toHaveBeenCalledWith(1, 2, undefined, undefined, 1);
+  });
+
+  it('archiving a checklist with a failed edit on a hidden subtask lets the card act again', async () => {
+    await openThread();
+    await type(await editStep('Sand'), 'Sand twice');
+    api.updateItem.mockRejectedValueOnce(new ApiError(422, null, 'Failed'));
+    await action('Close');
+    // Hiding checked items takes the open form away; its failed edit stays behind.
+    await act(async () => button('Hide checked items').click());
+    expect(host.querySelector('[aria-label="Subtask title"]')).toBeNull();
+    api.cardThread.mockResolvedValueOnce({ comments: [], boosts: [], checklists: [], subtasks: [flat] });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    await act(async () => button('Archive').click());
+    confirm.mockRestore();
+    localStorage.removeItem('bc-hide-checked');
+    expect(api.updateItem).toHaveBeenLastCalledWith(20, { status: 'archived', version: 3 });
     api.moveCard.mockResolvedValueOnce({ ...CARD, column_id: 2, version: 2 });
     await act(async () => button('Done').click());
     expect(api.moveCard).toHaveBeenCalledWith(1, 2, undefined, undefined, 1);
