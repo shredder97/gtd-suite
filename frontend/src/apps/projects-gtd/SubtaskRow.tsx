@@ -78,7 +78,9 @@ function SubtaskForm({
   const wrote = useRef(false);
   // Archived people can still appear on a step. Allow removal, but don't resubmit
   // them: only active people can be assigned by the API. Each assignee says its own status.
-  // The people as opened send nothing, so taking off only an archived one still sends [].
+  // The people as opened send nothing, so taking off only an archived one still sends [];
+  // once a box is ticked or unticked they always send, so putting them back is saved too.
+  const picked = useRef(false);
   const archived = new Set(step.assignees.filter((p) => p.status === 'archived').map(personId));
   const original = step.assignees.map(personId);
   const d = useDraft<Item, StepForm>(`step:${step.id}`, {
@@ -88,7 +90,7 @@ function SubtaskForm({
       title: f.title.trim() || undefined,
       due_on: f.due_on || null,
       assignee_ids:
-        JSON.stringify(f.assignee_ids) === JSON.stringify(original)
+        !picked.current && JSON.stringify(f.assignee_ids) === JSON.stringify(original)
           ? undefined
           : f.assignee_ids.filter((id) => !archived.has(id)),
     }),
@@ -145,6 +147,7 @@ function SubtaskForm({
                 className="bc-checkbox"
                 checked={ids.includes(id)}
                 onChange={(e) => {
+                  picked.current = true;
                   d.edit({ assignee_ids: e.target.checked ? [...ids, id] : ids.filter((i) => i !== id) });
                   void d.save('assignee_ids');
                 }}

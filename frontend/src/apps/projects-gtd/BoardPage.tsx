@@ -239,9 +239,10 @@ export function AddCard({
   const sending = useRef(false); // one batch out at a time
   const [busy, setBusy] = useState(false);
   // One card per line, in turn. `sent` is the box as submitted (null: a paste, which never
-  // reached the box). Success clears the box only if it still holds what was sent; a failure
-  // keeps the failed line and the ones after it, never those already added, nor newer typing.
-  const add = async (titles: string[], sent: string | null) => {
+  // reached the box). Success clears the box only if it still holds what was sent, leaving
+  // `rest` (the lines past the 50 sent); a failure keeps the failed line and the ones after
+  // it, never those already added, nor newer typing.
+  const add = async (titles: string[], sent: string | null, rest = '') => {
     if (sending.current) return;
     sending.current = true;
     setBusy(true);
@@ -251,7 +252,7 @@ export function AddCard({
         await createCard(board.id, column.id, t);
         added++;
       }
-      if (sent !== null) setTitle((now) => (now === sent ? '' : now));
+      if (sent !== null) setTitle((now) => (now === sent ? rest : now));
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not add the card.'));
       const left = titles.slice(added).join('\n');
@@ -292,7 +293,7 @@ export function AddCard({
           .split(/\r?\n/)
           .map((l) => l.trim())
           .filter(Boolean);
-        if (lines.length) void add(lines.slice(0, 50), title);
+        if (lines.length) void add(lines.slice(0, 50), title, lines.slice(50).join('\n'));
       }}
     >
       <textarea
@@ -450,6 +451,7 @@ export function ColumnName({ column, onSaved, onClose }: { column: Column; onSav
         value={d.draft.name}
         onChange={(e) => d.edit({ name: e.target.value })}
         onBlur={(e) => {
+          if (document.activeElement === e.currentTarget) return; // only the window lost focus
           if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-discard]'))) void finish();
         }}
         onKeyDown={(e) => {
@@ -473,11 +475,11 @@ export function ColumnName({ column, onSaved, onClose }: { column: Column; onSav
 }
 
 // The card limit: saves on leaving the box and on Set, which also closes it.
-function CardLimit({ column, onSaved, onClose }: { column: Column; onSaved: () => void; onClose: () => void }) {
-  const d = useDraft<Column, { limit: string }>(`column:${column.id}:limit`, {
+export function CardLimit({ column, onSaved, onClose }: { column: Column; onSaved: () => void; onClose: () => void }) {
+  const d = useDraft<Column, { card_limit: string }>(`column:${column.id}:limit`, {
     record: column,
-    open: (r) => ({ limit: String(r.card_limit ?? '') }),
-    payload: (f) => ({ card_limit: f.limit ? Number(f.limit) : null }),
+    open: (r) => ({ card_limit: String(r.card_limit ?? '') }),
+    payload: (f) => ({ card_limit: f.card_limit ? Number(f.card_limit) : null }),
     write: async (fields, latest) =>
       (await updateColumn(latest.id, fields)).columns.find((c) => c.id === latest.id) ?? { ...latest, ...fields },
     onSaved,
@@ -494,9 +496,9 @@ function CardLimit({ column, onSaved, onClose }: { column: Column; onSaved: () =
         <input
           type="number"
           min={1}
-          value={d.draft.limit}
-          onChange={(e) => d.edit({ limit: e.target.value })}
-          onBlur={(e) => d.leave(e, 'limit')}
+          value={d.draft.card_limit}
+          onChange={(e) => d.edit({ card_limit: e.target.value })}
+          onBlur={(e) => d.leave(e, 'card_limit')}
           placeholder="No limit"
           aria-label="Card limit"
           className="bc-input py-1 text-[14px]"

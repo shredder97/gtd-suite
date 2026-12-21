@@ -21,7 +21,7 @@ vi.mock('./ProjectsShell', () => ({
   usePeople: () => ({ people: [], reload: () => {} }),
 }));
 
-import { AddCard, ColumnName } from './BoardPage';
+import { AddCard, CardLimit, ColumnName } from './BoardPage';
 import { DatesEditor } from './CheckinsPage';
 
 const COLUMN = { id: 2, board_id: 1, name: 'Doing', position: 0, cards: [] } as unknown as Column;
@@ -120,6 +120,37 @@ it("a column's name: Escape puts it back, a refusal keeps it, leaving the page s
   await act(() => new Promise((r) => setTimeout(r)));
   expect(api.updateColumn).toHaveBeenLastCalledWith(2, { name: 'In progress' });
   root = createRoot(host); // for afterEach
+});
+
+it('a box over 50 lines sends 50 and keeps the rest', async () => {
+  await render(<AddCard board={BOARD} column={COLUMN} onAdded={async () => null} setError={() => {}} />);
+  await act(async () => button('+ Add a card').click());
+  api.createCard.mockResolvedValue({});
+  const lines = Array.from({ length: 52 }, (_, i) => `Card ${i + 1}`);
+  await type(host.querySelector('textarea')!, lines.join('\n'));
+  await submit(host.querySelector('textarea')!);
+  expect(api.createCard).toHaveBeenCalledTimes(50);
+  expect(host.querySelector('textarea')!.value).toBe('Card 51\nCard 52');
+});
+
+it("a column's name is not saved or closed when only the window loses focus", async () => {
+  const onClose = vi.fn();
+  await render(<ColumnName column={COLUMN} onSaved={() => {}} onClose={onClose} />);
+  const name = host.querySelector<HTMLInputElement>('[aria-label="Column name"]')!;
+  await type(name, 'Doing now');
+  expect(document.activeElement).toBe(name);
+  await act(async () => name.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(api.updateColumn).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it('the card limit saves on leaving the box', async () => {
+  api.updateColumn.mockResolvedValueOnce({ ...BOARD, columns: [{ ...COLUMN, card_limit: 3 }] });
+  await render(<CardLimit column={COLUMN} onSaved={() => {}} onClose={() => {}} />);
+  const limit = host.querySelector<HTMLInputElement>('[aria-label="Card limit"]')!;
+  await type(limit, '3');
+  await act(async () => limit.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(api.updateColumn).toHaveBeenCalledWith(2, { card_limit: 3 });
 });
 
 it("the project's dates travel as a pair, keep a refused end to correct, and Close ends it", async () => {

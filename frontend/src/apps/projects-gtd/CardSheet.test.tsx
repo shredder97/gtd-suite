@@ -380,6 +380,29 @@ describe('CardSheet named checklists', () => {
     expect(api.updateItem).toHaveBeenCalledWith(23, { assignee_ids: ['me'], version: 7 });
   });
 
+  it('saves the people put back as they were when the form opened', async () => {
+    await openThread();
+    let form = (await editStep('Flat task')).closest('form')!;
+    const box = (name: string) =>
+      [...form.querySelectorAll('label')].find((l) => l.textContent === name)!.querySelector('input')!;
+    await act(async () => box('Will').click());
+    await act(async () => box('Will').click());
+    expect(api.updateItem.mock.calls).toEqual([
+      [23, { assignee_ids: ['me'], version: 7 }],
+      [23, { assignee_ids: [], version: 8 }],
+    ]);
+    await action('Close');
+    // With an archived person on the step: Sam on (Pat dropped), then Sam off again.
+    api.updateItem.mockClear();
+    form = (await editStep('Prime')).closest('form')!;
+    await act(async () => box('Sam').click());
+    await act(async () => box('Sam').click());
+    expect(api.updateItem.mock.calls).toEqual([
+      [22, { assignee_ids: [2], version: 2 }],
+      [22, { assignee_ids: [], version: 3 }],
+    ]);
+  });
+
   it('keeps an active assignee the cached people list does not have yet', async () => {
     await openThread(undefined, [{ id: 7, name: 'Lee', kind: 'person', color: '', status: 'active' }, pat]);
     const form = (await editStep('Prime')).closest('form')!;
