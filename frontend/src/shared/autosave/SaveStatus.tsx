@@ -21,7 +21,15 @@ export function SaveStatus({ status, errorMessage, className = '', onRetry, onDi
         </button>
       )}
       {failed && onDiscard && (
-        <button type="button" onClick={onDiscard} className={BUTTON}>
+        // data-discard: the field left for it is not saved (useDraft's leave); mousedown keeps
+        // the focus where it is, for browsers that do not focus a clicked button.
+        <button
+          type="button"
+          data-discard
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={onDiscard}
+          className={BUTTON}
+        >
           Close without saving
         </button>
       )}

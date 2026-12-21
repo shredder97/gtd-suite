@@ -153,4 +153,22 @@ describe('NoteEditor status line', () => {
     expect(api.updateNote).toHaveBeenLastCalledWith(3, { body: 'Pack light', version: 1 });
     expect(host.querySelector('[aria-live]')?.textContent).toBe('All changes saved');
   });
+
+  it('Close without saving does not save the text on its way out of the field', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    api.updateNote.mockRejectedValueOnce(new TypeError('offline'));
+    // The pause save fails while the field still has the focus.
+    await act(async () => body().focus());
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(body(), 'Pack light');
+      body().dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    vi.useRealTimers();
+    const discard = button('Close without saving')!;
+    await act(async () => discard.focus());
+    await act(async () => discard.click());
+    expect(api.updateNote).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalled();
+  });
 });

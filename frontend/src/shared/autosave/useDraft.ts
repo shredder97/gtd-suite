@@ -5,7 +5,7 @@
 // The draft is a form (`open(record)`); `payload(form)` is what each field would send, with
 // `undefined` for "nothing sendable" (a blank title). A field's payload keys are its draft
 // keys. `base` is the JSON of what the server holds for each key as far as we know.
-import { useEffect, useId, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { ApiError, apiErrorMessage } from '../../core/api/client';
 import { toast } from '../toast/toast';
@@ -48,8 +48,8 @@ export interface Draft<R, D> {
   edit: (patch: Partial<D>) => void;
   /** Send these keys now (all but the held ones when none are named). */
   save: (...keys: string[]) => Promise<boolean>;
-  /** A field lost focus: send it, unless only the window did. */
-  leave: (event: { currentTarget: EventTarget | null }, ...keys: string[]) => void;
+  /** A field lost focus: send it, unless only the window did or focus went to Close without saving. */
+  leave: (event: { currentTarget: EventTarget | null; relatedTarget?: EventTarget | null }, ...keys: string[]) => void;
   /** Send everything, held keys too; the saved record, or null if it could not be saved. */
   close: () => Promise<R | null>;
   /** An action in turn with the writes, given the latest record. */
@@ -70,8 +70,10 @@ interface Snap<R, D> {
 
 interface Entry<R, D> {
   key: string;
+  /** The newest mounted editor's options. */
   opts: DraftOptions<R, D>;
-  editors: Set<object>;
+  /** Each mounted editor's options, in mount order. */
+  editors: Map<object, DraftOptions<R, D>>;
   draft: D;
   latest: R;
   opened: R;
@@ -97,8 +99,9 @@ interface Entry<R, D> {
 }
 
 /** A request: its values, copied when made. */
-interface Req {
+interface Req<R> {
   fields: Fields;
+  write: (fields: Fields, latest: R, opened: R) => Promise<R>;
   at: number;
   discards: number;
 }
@@ -173,7 +176,7 @@ function create<R, D>(key: string, opts: DraftOptions<R, D>): Entry<R, D> {
   const e: Entry<R, D> = {
     key,
     opts,
-    editors: new Set(),
+    editors: new Map(),
     draft,
     latest: record,
     opened: record,
@@ -220,7 +223,7 @@ function queue<R, D, T>(e: Entry<R, D>, job: () => Promise<T>): Promise<T> {
  * Take a copy of the record in. `sent` and `req` describe our own write it answers; `ours`
  * says it is ours at all (a write or an action).
  */
-function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req | null, ours: boolean) {
+function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req<R> | null, ours: boolean) {
   const form = e.opts.open(next) as Record<string, unknown>;
   const theirs = sendable(e, form as D);
   const mine = sendable(e, e.draft);
@@ -245,6 +248,8 @@ function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req | n
         } else if (settle.has(k)) base.set(k, t);
         else clash = true;
       } else base.set(k, s);
+      // Saved, and not typed in since: no longer touched.
+      if (req && !typed) e.touched.delete(k);
       continue;
     }
     const m = mine.get(k);
@@ -263,6 +268,8 @@ function takeIn<R, D>(e: Entry<R, D>, next: R, sent: Fields | null, req: Req | n
     e.conflict = next;
     e.failures++;
   } else {
+    // A newer copy that no longer clashes settles an open conflict.
+    e.conflict = null;
     e.latest = next;
     if (ours) {
       e.savedAt = Date.now();
@@ -289,7 +296,7 @@ function fail<R, D>(e: Entry<R, D>, err: unknown, keys: string[]) {
 }
 
 /** The request's values still worth sending: not saved already, and still in the draft. */
-function pick<R, D>(e: Entry<R, D>, req: Req): Fields | null {
+function pick<R, D>(e: Entry<R, D>, req: Req<R>): Fields | null {
   const now = sendable(e, e.draft);
   const out: Fields = {};
   for (const [k, v] of Object.entries(req.fields)) {
@@ -299,13 +306,13 @@ function pick<R, D>(e: Entry<R, D>, req: Req): Fields | null {
   return Object.keys(out).length ? out : null;
 }
 
-async function attempt<R, D>(e: Entry<R, D>, req: Req): Promise<boolean> {
+async function attempt<R, D>(e: Entry<R, D>, req: Req<R>): Promise<boolean> {
   let retried = false;
   for (;;) {
     const fields = pick(e, req);
     if (!fields) return true;
     try {
-      const next = await e.opts.write(fields, e.latest, e.opened);
+      const next = await req.write(fields, e.latest, e.opened);
       // Discarded while out: the answer is what is saved, nothing to keep of ours.
       if (e.discards !== req.discards) takeIn(e, next, null, null, true);
       else takeIn(e, next, fields, req, true);
@@ -331,9 +338,10 @@ async function attempt<R, D>(e: Entry<R, D>, req: Req): Promise<boolean> {
 function send<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
   const values = e.opts.payload(e.draft);
   const fields: Fields = {};
-  for (const k of unsaved(e, keys)) fields[k] = values[k];
+  // With a write out, `base` may still move (A, B, back to A): its turn decides (pick).
+  for (const k of e.out ? keys.filter((k) => values[k] !== undefined) : unsaved(e, keys)) fields[k] = values[k];
   if (!Object.keys(fields).length) return Promise.resolve(true);
-  const req: Req = { fields, at: e.edits, discards: e.discards };
+  const req: Req<R> = { fields, write: e.opts.write, at: e.edits, discards: e.discards };
   return queue(e, () => (e.conflict || e.discards !== req.discards ? Promise.resolve(false) : attempt(e, req)));
 }
 
@@ -341,13 +349,17 @@ const allBut = <R, D>(e: Entry<R, D>) => [...sendable(e, e.draft).keys()].filter
 const textKeys = <R, D>(e: Entry<R, D>) => e.opts.text?.() ?? [];
 
 function close<R, D>(e: Entry<R, D>): Promise<R | null> {
-  if (e.closing) return e.closing;
+  // Also when Close is already under way: typing meanwhile set a timer, and close sends it.
   clearTimeout(e.timer);
+  if (e.closing) return e.closing;
   e.touched.clear();
+  const { failures } = e;
   const p = (async () => {
     for (;;) {
       if (e.out) {
         await e.chain;
+        // A write that was out failed: close fails with it, never sending it again.
+        if (e.failures !== failures && e.errorKeys.size) return null;
         continue;
       }
       if (e.conflict) return null;
@@ -365,6 +377,8 @@ function close<R, D>(e: Entry<R, D>): Promise<R | null> {
 
 function release<R, D>(e: Entry<R, D>, editor: object) {
   e.editors.delete(editor);
+  const newest = [...e.editors.values()].at(-1);
+  if (newest) e.opts = newest;
   // A microtask, so StrictMode's remount (or a second editor) keeps the draft.
   queueMicrotask(() => {
     if (e.editors.size || drafts.get(e.key) !== (e as unknown)) return;
@@ -421,12 +435,17 @@ function actions<R, D>(key: string) {
       }
       return send(e, named);
     }, Promise.resolve(false)),
-    leave: with_((e, event: { currentTarget: EventTarget | null }, ...keys: string[]) => {
-      // The window lost focus, not the field.
-      if (typeof document !== 'undefined' && document.activeElement === event.currentTarget) return;
-      keys.forEach((k) => e.touched.delete(k));
-      void send(e, keys);
-    }, undefined),
+    leave: with_(
+      (e, event: { currentTarget: EventTarget | null; relatedTarget?: EventTarget | null }, ...keys: string[]) => {
+        // The window lost focus, not the field.
+        if (typeof document !== 'undefined' && document.activeElement === event.currentTarget) return;
+        // On the way to Close without saving: what is being thrown away is not sent.
+        if (event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-discard]')) return;
+        keys.forEach((k) => e.touched.delete(k));
+        void send(e, keys);
+      },
+      undefined,
+    ),
     close: with_((e) => close(e), Promise.resolve(null)),
     run: with_((e, action: (latest: R) => Promise<R>) => {
       const { failures, discards } = e;
@@ -513,19 +532,22 @@ export function useDraft<R, D extends object>(key: string | null, options: Draft
   );
   const act = useMemo(() => actions<R, D>(k), [k]);
   const latestOptions = useRef(options);
+  const [me] = useState(() => ({}));
 
   useEffect(() => {
     latestOptions.current = options;
     const e = entry<R, D>(k);
-    if (e) e.opts = options;
+    if (!e?.editors.has(me)) return;
+    e.editors.set(me, options);
+    if ([...e.editors.keys()].at(-1) === me) e.opts = options;
   });
   useEffect(() => {
     const e = entry<R, D>(k) ?? create(k, latestOptions.current);
-    const me = {};
-    e.editors.add(me);
+    e.editors.set(me, latestOptions.current);
+    e.opts = latestOptions.current;
     e.left = false;
     return () => release(e, me);
-  }, [k]);
+  }, [k, me]);
   const { record } = options;
   useEffect(() => takeDraft(k, record), [k, record]);
 
@@ -535,7 +557,7 @@ export function useDraft<R, D extends object>(key: string | null, options: Draft
 /** A copy of the record from elsewhere (a poll, a list): taken in if it is newer. */
 export function takeDraft<R>(key: string, record: R) {
   const e = entry<R, object>(key);
-  if (!e || !newer(record, e.later ?? e.latest)) return;
+  if (!e || !newer(record, e.later ?? e.conflict ?? e.latest)) return;
   if (e.out) {
     e.later = record;
     return;
@@ -584,10 +606,19 @@ if (typeof window !== 'undefined') {
   });
 }
 
+/** Unsaved work outside the store (a note still being created) that sign-out waits for. */
+const others = new Set<() => Promise<boolean>>();
+
+/** `check` settles what it can (never by sending again): true when nothing is left unsaved. */
+export function waitBeforeSignOut(check: () => Promise<boolean>) {
+  others.add(check);
+}
+
 /** Before signing out: save every draft, waiting at most 3 seconds, and ask when
  *  something could not be saved. True to go ahead. */
 export async function flushBeforeSignOut(): Promise<boolean> {
   const late = new Promise<boolean>((done) => setTimeout(() => done(false), 3000));
-  if (await Promise.race([flushDrafts(), late])) return true;
+  const all = Promise.all([flushDrafts(), ...[...others].map((check) => check())]).then((r) => r.every(Boolean));
+  if (await Promise.race([all, late])) return true;
   return window.confirm('Some changes could not be saved. Sign out anyway?');
 }

@@ -139,11 +139,13 @@ function Editor({
   record = START,
   versioned = true,
   group,
+  onSaved,
 }: {
   id?: string;
   record?: Rec;
   versioned?: boolean;
   group?: string;
+  onSaved?: (r: Rec) => void;
 }) {
   const d = useDraft(id, {
     record,
@@ -155,6 +157,7 @@ function Editor({
     held: ['status'],
     settle: (next, sent) => ('title' in sent && next.title !== sent.title ? ['title'] : []),
     group,
+    onSaved,
   });
   useEffect(() => {
     h = d;
@@ -359,6 +362,37 @@ describe('leaving the screen (rule 2)', () => {
       expect(sent).toEqual([{ notes: `Pack ${order}` }]);
     }
   });
+
+  it('two editors on one key: a save that lands after the newer one closed refreshes the one still open', async () => {
+    const first = vi.fn();
+    const second = vi.fn();
+    await mount(<Editor onSaved={first} />);
+    const newer = await mount(<Editor onSaved={second} />);
+    held = hold = gate();
+    await step(() => {
+      h.edit({ notes: 'N' });
+      void h.save('notes');
+    });
+    await newer.unmount();
+    await step(() => held.resolve());
+    expect(first).toHaveBeenCalledWith(expect.objectContaining({ notes: 'N' }));
+    expect(second).not.toHaveBeenCalled();
+  });
+
+  it('typing while Close waits, then leaving: a failed close leaves it, and no timer sends it later', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    held = hold = gate();
+    failNext = new ApiError(500, 'boom', 'API error 500: boom');
+    const editor = await mount(<Editor />);
+    await step(() => h.edit({ notes: 'B' }));
+    await step(() => void h.close());
+    await step(() => h.edit({ notes: 'C' }));
+    await editor.unmount();
+    await step(() => held.resolve());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await tick();
+    expect(sent).toEqual([{ notes: 'B' }]);
+  });
 });
 
 describe('what is sent (rules 3 to 6)', () => {
@@ -455,6 +489,24 @@ describe('what is sent (rules 3 to 6)', () => {
     expect(await closed).toMatchObject({ notes: 'AB', version: 3 });
     expect(sent).toEqual([{ notes: 'A' }, { notes: 'AB' }]);
   });
+
+  it('Close fails with a write that was out and failed, without sending it again', async () => {
+    held = hold = gate();
+    failNext = new ApiError(500, 'boom', 'API error 500: boom');
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    let closed!: Promise<Rec | null>;
+    await step(() => {
+      closed = h.close();
+    });
+    await step(() => held.resolve());
+    expect(await closed).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(h.status).toBe('error');
+  });
 });
 
 describe('actions (rule 7)', () => {
@@ -524,6 +576,53 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     await step(() => held.resolve());
     expect(await closed).toMatchObject({ notes: 'Pack', version: 3 });
     expect(sent).toEqual([{ notes: 'B' }, { notes: 'Pack' }]);
+  });
+
+  it('A, B, back to A during the save, without Close: A is sent', async () => {
+    held = hold = gate();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => {
+      h.edit({ notes: 'Pack' });
+      void h.save('notes');
+    });
+    await step(() => held.resolve());
+    expect(sent).toEqual([{ notes: 'B' }, { notes: 'Pack' }]);
+    expect(server.notes).toBe('Pack');
+    expect(h.status).toBe('saved');
+  });
+
+  it('after a pause save, a newer copy from elsewhere is taken in, not a conflict', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await mount(<Editor />);
+    await step(() => h.edit({ notes: 'B' }));
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    await tick();
+    expect(sent).toEqual([{ notes: 'B' }]);
+    someone({ notes: 'C' });
+    await step(() => takeDraft('rec:1', { ...server }));
+    expect(h.status).toBe('saved');
+    expect(h.draft.notes).toBe('C');
+  });
+
+  it('a newer copy that settles a conflict ends it, and Use theirs never goes back', async () => {
+    await mount(<Editor />);
+    someone({ notes: 'C' });
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    expect(h.conflict?.version).toBe(2);
+    someone({ notes: 'B' });
+    await step(() => takeDraft('rec:1', { ...server }));
+    expect(h.conflict).toBeNull();
+    expect(h.status).toBe('saved');
+    await step(() => h.useTheirs());
+    expect(h.latest.version).toBe(3);
+    expect(h.draft.notes).toBe('B');
   });
 
   it("a good answer that carries someone's later edit shows it", async () => {

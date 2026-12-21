@@ -3,6 +3,7 @@
 // typed, and nothing at all if not.
 import { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../../core/api/client';
+import { waitBeforeSignOut } from '../../shared/autosave/useDraft';
 import { toast } from '../../shared/toast/toast';
 import { createNote } from './api';
 import type { Note } from './types';
@@ -22,6 +23,23 @@ function keep(text: Text) {
   kept = text;
   toast.error('Your note may not have been saved. Its text is back in “Take a note…”.');
 }
+
+/** Creates still on their way. */
+const creating = new Set<Promise<Note>>();
+
+function create(text: Text): Promise<Note> {
+  const p = createNote({ title: text.title.trim(), body: text.body });
+  creating.add(p);
+  const done = () => creating.delete(p);
+  void p.then(done, done);
+  return p;
+}
+
+// Sign-out waits for a create on its way, and asks while a failed note's text is kept.
+waitBeforeSignOut(async () => {
+  await Promise.allSettled([...creating]);
+  return kept === null;
+});
 
 export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
   const [start] = useState(() => kept);
@@ -66,7 +84,7 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
         const left = text.current;
         if (alive.current || busy.current || (!left.title.trim() && !left.body.trim())) return;
         if (failed.current) keep(left);
-        else createNote({ title: left.title.trim(), body: left.body }).then(created.current, () => keep(left));
+        else create(left).then(created.current, () => keep(left));
       });
     };
   }, []);
@@ -81,7 +99,7 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
     setSaving(true);
     setError('');
     try {
-      onCreated(await createNote({ title: title.trim(), body }));
+      onCreated(await create({ title, body }));
       failed.current = false;
       text.current = { title: '', body: '' };
       setTitle('');
@@ -105,7 +123,16 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
     return (
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          // A create that failed after this box mounted: its text now, unless a note is started.
+          if (kept && !title.trim() && !body.trim()) {
+            setTitle(kept.title);
+            setBody(kept.body);
+            failed.current = true;
+            kept = null;
+          }
+          setOpen(true);
+        }}
         className="block w-full rounded-xl border border-line bg-cream px-4 py-3 text-left text-muted shadow-sm hover:border-charcoal"
       >
         Take a note…
@@ -116,7 +143,8 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
     <div
       className="rounded-xl border border-line bg-cream p-3 shadow-sm"
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void close();
+        // After a failure only Close or Escape creates the note: tapping away leaves it open.
+        if (!failed.current && !e.currentTarget.contains(e.relatedTarget as Node | null)) void close();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Escape' && !e.nativeEvent.isComposing) void close();
