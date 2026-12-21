@@ -84,6 +84,9 @@ interface Entry<R, D> {
   edits: number;
   error: string | null;
   errorKeys: Set<string>;
+  /** A write failed with no answer (offline, 5xx): it may have landed. Nothing more is sent
+   *  until Try again has read the record back. */
+  uncertain: boolean;
   conflict: R | null;
   chain: Promise<unknown>;
   out: number;
@@ -186,6 +189,7 @@ function create<R, D>(key: string, opts: DraftOptions<R, D>): Entry<R, D> {
     edits: 0,
     error: null,
     errorKeys: new Set(),
+    uncertain: false,
     conflict: null,
     chain: Promise.resolve(),
     out: 0,
@@ -211,7 +215,7 @@ function queue<R, D, T>(e: Entry<R, D>, job: () => Promise<T>): Promise<T> {
     if (!e.out && e.later) {
       const later = e.later;
       e.later = null;
-      if (newer(later, e.latest)) takeIn(e, later, null, null, false);
+      if (newer(later, e.conflict ?? e.latest)) takeIn(e, later, null, null, false);
     }
     changed(e);
   });
@@ -293,6 +297,7 @@ function fail<R, D>(e: Entry<R, D>, err: unknown, keys: string[]) {
   e.error = err instanceof ApiError ? apiErrorMessage(err, 'Could not save.') : 'Could not reach the server.';
   e.errorKeys = new Set(keys);
   e.failures++;
+  if (keys.length && !(err instanceof ApiError && err.status < 500)) e.uncertain = true;
 }
 
 /** The request's values still worth sending: not saved already, and still in the draft. */
@@ -335,14 +340,53 @@ async function attempt<R, D>(e: Entry<R, D>, req: Req<R>): Promise<boolean> {
   }
 }
 
-function send<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
+function request<R, D>(e: Entry<R, D>, keys: string[]): Req<R> | null {
   const values = e.opts.payload(e.draft);
   const fields: Fields = {};
   // With a write out, `base` may still move (A, B, back to A): its turn decides (pick).
   for (const k of e.out ? keys.filter((k) => values[k] !== undefined) : unsaved(e, keys)) fields[k] = values[k];
-  if (!Object.keys(fields).length) return Promise.resolve(true);
-  const req: Req<R> = { fields, write: e.opts.write, at: e.edits, discards: e.discards };
-  return queue(e, () => (e.conflict || e.discards !== req.discards ? Promise.resolve(false) : attempt(e, req)));
+  if (!Object.keys(fields).length) return null;
+  return { fields, write: e.opts.write, at: e.edits, discards: e.discards };
+}
+
+function send<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
+  const req = request(e, keys);
+  if (!req) return Promise.resolve(true);
+  return queue(e, () =>
+    e.conflict || e.uncertain || e.discards !== req.discards ? Promise.resolve(false) : attempt(e, req),
+  );
+}
+
+/** Try again after an uncertain failure: read the record back, take what the server holds of
+ *  the failed keys as saved, then send what still differs. */
+function retry<R, D>(e: Entry<R, D>, keys: string[]): Promise<boolean> {
+  const failed = [...e.errorKeys];
+  e.uncertain = false;
+  e.error = null;
+  e.errorKeys = new Set();
+  return queue(e, async () => {
+    try {
+      const next = e.opts.reload ? await e.opts.reload(e.latest) : null;
+      // Without a reload nothing is known: the failed keys are sent again.
+      const theirs = next === null ? null : sendable(e, e.opts.open(next));
+      for (const k of failed) e.base.set(k, theirs?.get(k));
+      if (next !== null) takeIn(e, next, null, null, false);
+    } catch (err) {
+      fail(e, err, failed);
+      return false;
+    }
+    const req = request(e, keys);
+    return e.conflict ? false : req ? attempt(e, req) : true;
+  });
+}
+
+/** The typing paused: a key typed back to what is saved is no longer touched, and the text
+ *  keys go out. */
+function pause<R, D>(e: Entry<R, D>) {
+  const now = sendable(e, e.draft);
+  if (!e.out)
+    for (const k of e.touched) if (now.get(k) !== undefined && now.get(k) === e.base.get(k)) e.touched.delete(k);
+  void send(e, textKeys(e));
 }
 
 const allBut = <R, D>(e: Entry<R, D>) => [...sendable(e, e.draft).keys()].filter((k) => !e.opts.held?.includes(k));
@@ -353,16 +397,14 @@ function close<R, D>(e: Entry<R, D>): Promise<R | null> {
   clearTimeout(e.timer);
   if (e.closing) return e.closing;
   e.touched.clear();
-  const { failures } = e;
   const p = (async () => {
     for (;;) {
       if (e.out) {
         await e.chain;
-        // A write that was out failed: close fails with it, never sending it again.
-        if (e.failures !== failures && e.errorKeys.size) return null;
         continue;
       }
-      if (e.conflict) return null;
+      // A failed write is never sent again by Close: only Try again, or an edit of it, does.
+      if (e.conflict || e.errorKeys.size) return null;
       const keys = unsaved(e);
       if (!keys.length) return e.latest;
       if (!(await send(e, keys))) return null;
@@ -416,18 +458,19 @@ function actions<R, D>(key: string) {
       for (const k of Object.keys(patch)) {
         e.touched.add(k);
         e.stamp.set(k, e.edits);
-        if (e.errorKeys.has(k)) {
+        if (e.errorKeys.has(k) && !e.uncertain) {
           e.error = null;
           e.errorKeys = new Set();
         }
       }
       clearTimeout(e.timer);
-      if (textKeys(e).length) e.timer = setTimeout(() => void send(e, textKeys(e)), PAUSE_MS);
+      if (textKeys(e).length) e.timer = setTimeout(() => pause(e), PAUSE_MS);
       changed(e);
     }, undefined),
     save: with_((e, ...keys: string[]) => {
       const named = keys.length ? keys : allBut(e);
       named.forEach((k) => e.touched.delete(k));
+      if (e.uncertain) return retry(e, named);
       if (e.error && !e.errorKeys.size && !unsaved(e, named).length) {
         // An action's error: nothing of the draft to try again.
         e.error = null;
@@ -487,6 +530,7 @@ function actions<R, D>(key: string) {
       e.conflict = null;
       e.error = null;
       e.errorKeys = new Set();
+      e.uncertain = false;
       changed(e);
       void send(e, allBut(e));
     }, undefined),
@@ -505,6 +549,7 @@ function reset<R, D>(e: Entry<R, D>) {
   e.touched.clear();
   e.error = null;
   e.errorKeys = new Set();
+  e.uncertain = false;
   e.discards++;
   clearTimeout(e.timer);
   changed(e);

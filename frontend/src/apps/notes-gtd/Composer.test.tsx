@@ -4,14 +4,15 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { flushBeforeSignOut } from '../../shared/autosave/useDraft';
-import { toast } from '../../shared/toast/toast';
 import type { Note } from './types';
 
 const api = vi.hoisted(() => ({ createNote: vi.fn() }));
 vi.mock('./api', () => api);
 
-import { Composer } from './Composer';
+// Fresh modules for every test: the box keeps failed notes' text in module state.
+let Composer: typeof import('./Composer').Composer;
+let flushBeforeSignOut: typeof import('../../shared/autosave/useDraft').flushBeforeSignOut;
+let toast: typeof import('../../shared/toast/toast').toast;
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -20,6 +21,10 @@ let onCreated: ReturnType<typeof vi.fn<(note: Note) => void>>;
 beforeEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   api.createNote.mockReset();
+  vi.resetModules();
+  ({ Composer } = await import('./Composer'));
+  ({ flushBeforeSignOut } = await import('../../shared/autosave/useDraft'));
+  ({ toast } = await import('../../shared/toast/toast'));
   onCreated = vi.fn<(note: Note) => void>();
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -297,6 +302,73 @@ describe('Composer', () => {
       ok = await flushBeforeSignOut();
     });
     expect(ok).toBe(true);
+  });
+
+  it('two failed creates are both kept, each back in the box in turn, and sign-out asks until both are made', async () => {
+    const asked = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const rejects: ((e: Error) => void)[] = [];
+    for (const text of ['one', 'two']) {
+      api.createNote.mockReturnValueOnce(
+        new Promise<Note>((_, r) => {
+          rejects.push(r);
+        }),
+      );
+      await act(async () => {
+        button('Take a note…').click();
+      });
+      await type(host.querySelector('textarea')!, text);
+      await act(async () => root.unmount());
+      root = createRoot(host);
+      await act(async () => root.render(<Composer onCreated={onCreated} />));
+    }
+    await act(async () => rejects.forEach((r) => r(new Error('Failed to fetch'))));
+
+    for (const text of ['one', 'two']) {
+      let ok: boolean | null = null;
+      await act(async () => {
+        ok = await flushBeforeSignOut();
+      });
+      expect(ok).toBe(false);
+      await act(async () => {
+        button('Take a note…').click();
+      });
+      expect(host.querySelector('textarea')!.value).toBe(text);
+      api.createNote.mockResolvedValueOnce({ id: 1, title: '', body: text } as Note);
+      await act(async () => {
+        button('Close').click();
+      });
+    }
+    let ok: boolean | null = null;
+    await act(async () => {
+      ok = await flushBeforeSignOut();
+    });
+    expect(ok).toBe(true);
+    expect(asked).toHaveBeenCalledTimes(2);
+  });
+
+  it('a failed note cleared and closed: the next note saves itself again', async () => {
+    api.createNote.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'hi');
+    await act(async () => {
+      button('Close').click();
+    });
+    await type(host.querySelector('textarea')!, '');
+    await act(async () => {
+      button('Close').click();
+    });
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    api.createNote.mockResolvedValueOnce({ id: 2, title: '', body: 'new' } as Note);
+    await type(host.querySelector('textarea')!, 'new');
+    await act(async () => {
+      host.querySelector('textarea')!.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(api.createNote).toHaveBeenLastCalledWith({ title: '', body: 'new' });
   });
 
   it('closing the page after a failed create creates nothing', async () => {

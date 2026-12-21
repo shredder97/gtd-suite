@@ -15,12 +15,12 @@ interface Text {
   body: string;
 }
 
-/** Text whose note may not exist: back in the box the next time it opens.
+/** Texts whose notes may not exist: each back in the box, one per opening.
  *  simplification: kept until the tab closes or reloads; localStorage is the way up. */
-let kept: Text | null = null;
+const kept: Text[] = [];
 
 function keep(text: Text) {
-  kept = text;
+  kept.push(text);
   toast.error('Your note may not have been saved. Its text is back in “Take a note…”.');
 }
 
@@ -38,19 +38,18 @@ function create(text: Text): Promise<Note> {
 // Sign-out waits for a create on its way, and asks while a failed note's text is kept.
 waitBeforeSignOut(async () => {
   await Promise.allSettled([...creating]);
-  return kept === null;
+  return !kept.length;
 });
 
 export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
-  const [start] = useState(() => kept);
   const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState(start?.title ?? '');
-  const [body, setBody] = useState(start?.body ?? '');
+  const [title, setTitle] = useState('');
+  const [body, setBody] = useState('');
   const [error, setError] = useState('');
   const busy = useRef(false);
   // A create failed: the note may exist with only its answer lost, so nothing creates
   // it again by itself; only the person's Close does.
-  const failed = useRef(start !== null);
+  const failed = useRef(false);
   const alive = useRef(true);
   const text = useRef<Text>({ title, body });
   const created = useRef(onCreated);
@@ -76,7 +75,6 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
 
   useEffect(() => {
     alive.current = true;
-    kept = null;
     return () => {
       alive.current = false;
       // A microtask, so StrictMode's remount is not a leave.
@@ -92,6 +90,9 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
   const close = async () => {
     if (busy.current) return;
     if (!title.trim() && !body.trim()) {
+      // Emptied: whatever failed is gone, and the next note is a new one.
+      failed.current = false;
+      setError('');
       setOpen(false);
       return;
     }
@@ -124,12 +125,12 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
       <button
         type="button"
         onClick={() => {
-          // A create that failed after this box mounted: its text now, unless a note is started.
-          if (kept && !title.trim() && !body.trim()) {
-            setTitle(kept.title);
-            setBody(kept.body);
+          // A failed create's text, unless a note is started.
+          const back = !title.trim() && !body.trim() ? kept.shift() : undefined;
+          if (back) {
+            setTitle(back.title);
+            setBody(back.body);
             failed.current = true;
-            kept = null;
           }
           setOpen(true);
         }}

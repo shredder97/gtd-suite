@@ -625,6 +625,36 @@ describe("taking in the server's copy (rules 8 to 10)", () => {
     expect(h.draft.notes).toBe('B');
   });
 
+  it('typed away and back before the pause: a newer copy from elsewhere is taken in, not a conflict', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    await mount(<Editor />);
+    await step(() => h.edit({ notes: 'B' }));
+    await step(() => h.edit({ notes: 'Pack' }));
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    await tick();
+    someone({ notes: 'C' });
+    await step(() => takeDraft('rec:1', { ...server }));
+    expect(h.status).toBe('saved');
+    expect(h.draft.notes).toBe('C');
+  });
+
+  it('a copy that waited for a write is not taken over a newer conflict', async () => {
+    await mount(<Editor />);
+    someone({ notes: 'C' });
+    const v2 = { ...server };
+    waiting = before = gate();
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => takeDraft('rec:1', v2));
+    someone({ notes: 'D' });
+    await step(() => waiting.resolve());
+    expect(h.conflict?.version).toBe(3);
+    await step(() => h.useTheirs());
+    expect(h.draft.notes).toBe('D');
+  });
+
   it("a good answer that carries someone's later edit shows it", async () => {
     held = hold = gate();
     await mount(<Editor />);
@@ -936,6 +966,74 @@ describe('when it goes wrong (rules 11 to 13)', () => {
     expect(h.draft).toMatchObject({ title: 'Trip', notes: 'N' });
     expect(h.status).toBe('saved');
     expect(server.title).toBe('Trip');
+  });
+});
+
+describe('a write that failed with no answer (uncertain)', () => {
+  /** The next write lands on the server, then its answer is lost. */
+  function landsThenFails() {
+    write.mockImplementationOnce(async (fields: Record<string, unknown>) => {
+      sent.push({ ...fields });
+      someone(fields as Partial<Rec>);
+      throw new TypeError('Failed to fetch');
+    });
+  }
+
+  it('changed back to the old text after a lost answer: Close does not call it saved; Try again sends it', async () => {
+    landsThenFails();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    await step(() => h.edit({ notes: 'Pack' }));
+    let closed: Rec | null = START;
+    await step(async () => {
+      closed = await h.close();
+    });
+    expect(closed).toBeNull();
+    let flushed = true;
+    await act(async () => {
+      flushed = await flushDrafts();
+    });
+    expect(flushed).toBe(false);
+    await step(() => void h.save());
+    expect(server.notes).toBe('Pack');
+    expect(h.status).toBe('saved');
+  });
+
+  it('Try again after a lost answer reads the record back and is saved without sending again', async () => {
+    landsThenFails();
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+    });
+    expect(h.status).toBe('error');
+    await step(() => void h.save());
+    expect(h.status).toBe('saved');
+    expect(h.error).toBeNull();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
+  it('nothing queued behind it is sent: not a second save of the field, not typing while Close waited', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    held = hold = gate();
+    failNext = new ApiError(500, 'boom', 'API error 500: boom');
+    const editor = await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'B' });
+      void h.save('notes');
+      void h.save('notes');
+    });
+    await step(() => void h.close());
+    await step(() => h.edit({ notes: 'C' }));
+    await act(() => vi.advanceTimersByTimeAsync(1500));
+    await editor.unmount();
+    await step(() => held.resolve());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    await tick();
+    expect(sent).toEqual([{ notes: 'B' }]);
   });
 });
 

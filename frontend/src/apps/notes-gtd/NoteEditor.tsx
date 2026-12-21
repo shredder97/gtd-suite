@@ -19,15 +19,16 @@ interface Props {
 }
 
 export function NoteEditor({ note: opened, onClose, onChanged }: Props) {
+  // Every save reaches the grid, also one that lands after Back has closed the editor.
+  const saved = (write: Promise<Note>) => write.then((n) => (onChanged(n), n));
   const d = useDraft(`note:${opened.id}`, {
     record: opened,
     open: (n: Note) => ({ title: n.title, body: n.body }),
     // The server trims a title; a body is kept as typed.
     payload: (v) => ({ title: v.title.trim(), body: v.body }),
-    write: (fields, latest) => updateNote(latest.id, { ...fields, version: latest.version }),
+    write: (fields, latest) => saved(updateNote(latest.id, { ...fields, version: latest.version })),
     reload: (latest) => getNote(latest.id),
     text: () => ['title', 'body'],
-    onSaved: onChanged,
   });
   const note = d.latest;
   const [colors, setColors] = useState(false);
@@ -37,7 +38,7 @@ export function NoteEditor({ note: opened, onClose, onChanged }: Props) {
     if (await d.close()) onClose();
   };
   const flag = (fields: Partial<Pick<Note, 'pinned' | 'color' | 'status'>>) =>
-    d.run((latest) => updateNote(latest.id, { ...fields, version: latest.version }));
+    d.run((latest) => saved(updateNote(latest.id, { ...fields, version: latest.version })));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -113,7 +114,7 @@ export function NoteEditor({ note: opened, onClose, onChanged }: Props) {
             <button
               type="button"
               className={quickCls}
-              onClick={() => void d.run((l) => updateNote(l.id, { pinned: !l.pinned, version: l.version }))}
+              onClick={() => void d.run((l) => saved(updateNote(l.id, { pinned: !l.pinned, version: l.version })))}
             >
               {note.pinned ? 'Unpin' : 'Pin'}
             </button>

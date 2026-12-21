@@ -118,6 +118,27 @@ describe('NoteEditor conflicts', () => {
       expect(api.updateNote).toHaveBeenCalledWith(3, { body: 'Pack light', version: 1 });
     });
 
+    it('a save that lands after Back still reaches the grid', async () => {
+      const changed = vi.fn<(note: Note) => void>();
+      await act(async () => {
+        root.render(<NoteEditor note={NOTE} onClose={onClose} onChanged={changed} />);
+      });
+      let answer!: (n: Note) => void;
+      api.updateNote.mockReturnValueOnce(
+        new Promise<Note>((r) => {
+          answer = r;
+        }),
+      );
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(body(), 'Pack light');
+        body().dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await act(async () => root.unmount());
+      const saved = { ...NOTE, body: 'Pack light', version: 2 };
+      await act(async () => answer(saved));
+      expect(changed).toHaveBeenCalledWith(saved);
+    });
+
     it('sends nothing when an unchanged editor unmounts', async () => {
       await act(async () => {
         root.unmount();
@@ -146,6 +167,8 @@ describe('NoteEditor status line', () => {
 
     api.updateNote.mockRejectedValueOnce(new TypeError('offline'));
     await editBody('Pack light');
+    // Try again reads the note back first: the failed save may have landed.
+    api.getNote.mockResolvedValueOnce(NOTE);
     api.updateNote.mockResolvedValueOnce({ ...NOTE, body: 'Pack light', version: 2 });
     await act(async () => {
       button('Try again')!.click();
