@@ -210,6 +210,9 @@ const PREVIEW: Record<Tool, (p: { project: Project }) => React.JSX.Element> = {
 /** Every load of a project page, across visits: orders copies of a dock (ToolsEditor's `rev`). */
 let pageLoads = 0;
 
+/** What a Change tools draft last saved, by the copy it opened on: its next change counts from there. */
+const lastSent = new WeakMap<object, DockEntry[]>();
+
 /** The project's tools: on or off, renamed, in order (••• → Change tools, and the + tile). The
  *  whole list is one entry: a tick or a move saves at once, a name on leaving it. */
 export function ToolsEditor({
@@ -236,24 +239,27 @@ export function ToolsEditor({
     record,
     open: (r) => ({ dock: r.dock }),
     payload: (f) => ({ dock: f.dock.map((t) => ({ ...t, title: t.title.trim() })) }),
-    // Only what the person changed since it opened goes onto the newest dock known, so a tool
+    // Only what the person changed since it opened (or last saved) goes onto the newest dock known, so a tool
     // turned on meanwhile (the + tile) stays on. A blank name keeps the saved one.
     write: async (fields, latest, opened) => {
       const base = shown.current.rev > latest.rev ? shown.current : latest;
       const mine = fields.dock as DockEntry[];
+      const was = lastSent.get(opened) ?? opened.dock;
       const tools = (list: DockEntry[]) => list.map((t) => t.tool);
-      const moved = tools(mine).join() !== tools(opened.dock).join();
+      const moved = tools(mine).join() !== tools(was).join();
       const order = moved ? tools(mine) : tools(base.dock);
       const next = [...order, ...tools(base.dock).filter((t) => !order.includes(t))].flatMap((tool) => {
         const t = base.dock.find((x) => x.tool === tool);
         const m = mine.find((x) => x.tool === tool);
-        const o = opened.dock.find((x) => x.tool === tool);
+        const o = was.find((x) => x.tool === tool);
         if (!t) return [];
         if (!m || !o) return [t];
         const enabled = m.enabled !== o.enabled ? m.enabled : t.enabled;
         return [{ ...t, enabled, title: m.title && m.title !== o.title ? m.title : t.title }];
       });
-      return { dock: await setDock(projectId, next), rev: base.rev };
+      const saved = await setDock(projectId, next);
+      lastSent.set(opened, mine);
+      return { dock: saved, rev: base.rev };
     },
     settle: () => ['dock'],
     onSaved,

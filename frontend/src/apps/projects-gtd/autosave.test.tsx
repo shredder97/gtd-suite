@@ -248,3 +248,17 @@ it('a failed tools edit left behind is there to try again when Change tools open
   await act(async () => button('Try again').click());
   expect(api.setDock).toHaveBeenLastCalledWith(1, [DOCK[0], DOCK[1], { ...DOCK[2], enabled: true }]);
 });
+
+it('a tool turned on and saved can be turned off again, and a move put back, while Change tools stays open', async () => {
+  api.setDock.mockImplementation(async (_id: number, dock: DockEntry[]) => dock);
+  await render(tools(DOCK));
+  await act(async () => ticks()[2].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, [DOCK[0], DOCK[1], { ...DOCK[2], enabled: true }]);
+  await act(async () => ticks()[2].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, DOCK);
+  expect(ticks()[2].checked).toBe(false);
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Move up"]')[2].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, [DOCK[0], DOCK[2], DOCK[1]]);
+  await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-label="Move down"]')[1].click());
+  expect(api.setDock).toHaveBeenLastCalledWith(1, DOCK);
+});
