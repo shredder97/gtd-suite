@@ -4,6 +4,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from '../../shared/toast/toast';
 import type { Note } from './types';
 
 const api = vi.hoisted(() => ({ createNote: vi.fn() }));
@@ -30,6 +31,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
 });
 
 const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === name)!;
@@ -92,5 +94,113 @@ describe('Composer', () => {
     });
     expect(onCreated).toHaveBeenCalledWith(note);
     expect(button('Take a note…')).toBeTruthy();
+  });
+
+  it('leaving with text creates the note once (browser Back)', async () => {
+    api.createNote.mockResolvedValueOnce({ id: 1, title: '', body: 'hi' } as Note);
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'hi');
+    await act(async () => root.unmount());
+    expect(api.createNote).toHaveBeenCalledTimes(1);
+    expect(api.createNote).toHaveBeenCalledWith({ title: '', body: 'hi' });
+  });
+
+  it('Back during an in-flight create makes one note', async () => {
+    let resolve!: (n: Note) => void;
+    api.createNote.mockReturnValueOnce(
+      new Promise<Note>((r) => {
+        resolve = r;
+      }),
+    );
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'hi');
+    await act(async () => {
+      button('Close').click();
+    });
+    await act(async () => root.unmount());
+    await act(async () => resolve({ id: 1, title: '', body: 'hi' } as Note));
+    expect(api.createNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('after a failed create, leaving creates nothing and the text is back next time', async () => {
+    const said = vi.spyOn(toast, 'error');
+    api.createNote.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'hi');
+    await act(async () => {
+      button('Close').click();
+    });
+    await act(async () => root.unmount());
+    expect(api.createNote).toHaveBeenCalledTimes(1);
+    expect(said).toHaveBeenCalledWith('Your note may not have been saved. Its text is back in “Take a note…”.');
+
+    root = createRoot(host);
+    await act(async () => root.render(<Composer onCreated={onCreated} />));
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    expect(host.querySelector('textarea')!.value).toBe('hi');
+    // Still never by itself: only Close creates it.
+    await act(async () => root.unmount());
+    expect(api.createNote).toHaveBeenCalledTimes(1);
+
+    root = createRoot(host);
+    await act(async () => root.render(<Composer onCreated={onCreated} />));
+    api.createNote.mockResolvedValueOnce({ id: 1, title: '', body: 'hi' } as Note);
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await act(async () => {
+      button('Close').click();
+    });
+    expect(api.createNote).toHaveBeenCalledTimes(2);
+    expect(button('Take a note…')).toBeTruthy();
+  });
+
+  it('closing the page creates the note once, and the unmount after it does not', async () => {
+    let resolve!: (n: Note) => void;
+    api.createNote.mockReturnValueOnce(
+      new Promise<Note>((r) => {
+        resolve = r;
+      }),
+    );
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'hi');
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(api.createNote).toHaveBeenCalledTimes(1);
+    expect(api.createNote).toHaveBeenCalledWith({ title: '', body: 'hi' });
+    await act(async () => resolve({ id: 1, title: '', body: 'hi' } as Note));
+    expect(onCreated).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    await act(async () => root.unmount());
+    expect(api.createNote).toHaveBeenCalledTimes(1);
+  });
+
+  it('closing the page after a failed create creates nothing', async () => {
+    api.createNote.mockRejectedValueOnce(new Error('Failed to fetch'));
+    await act(async () => {
+      button('Take a note…').click();
+    });
+    await type(host.querySelector('textarea')!, 'hi');
+    await act(async () => {
+      button('Close').click();
+    });
+    await act(async () => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(api.createNote).toHaveBeenCalledTimes(1);
   });
 });

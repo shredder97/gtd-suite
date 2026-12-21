@@ -24,7 +24,7 @@ vi.mock('../api', () => ({
 }));
 
 import { TriageCard } from './TriageCard';
-import { toast } from '../toast';
+import { toast } from '../../../shared/toast/toast';
 import { resetUndoQueue, takeAll } from '../undoQueue';
 import { saveTriageLayout } from '../triageLayout';
 import type { Todo, TodoProject } from '../types';

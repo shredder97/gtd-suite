@@ -6,7 +6,7 @@ import { ContextRename } from './components/ContextRename';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { TodoRow } from './components/TodoRow';
 import { useRowActions, useTodosChanged } from './hooks';
-import { toast } from './toast';
+import { toast } from '../../shared/toast/toast';
 import { EmptyState, LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo, TodoStatus } from './types';
 import { useTodoMeta } from './useTodoMeta';

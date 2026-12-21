@@ -1,7 +1,7 @@
 // Todo GTD — shared page plumbing.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { updateTodo } from './api';
-import { toast } from './toast';
+import { toast } from '../../shared/toast/toast';
 import type { Todo, TodoStatus } from './types';
 import { dropUndo, queueUndo, takeAll, takeEntry, type UndoEntry } from './undoQueue';
 import { refreshMeta } from './useTodoMeta';

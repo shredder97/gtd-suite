@@ -1,21 +1,75 @@
 // Notes GTD — Keep's "Take a note…" box: tap it for a title and a body; closing it
-// (Close, Escape, or tapping away) saves the note if anything was typed, and
-// nothing at all if not.
-import { useRef, useState } from 'react';
+// (Close, Escape, tapping away, or leaving the page) saves the note if anything was
+// typed, and nothing at all if not.
+import { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../../core/api/client';
+import { toast } from '../../shared/toast/toast';
 import { createNote } from './api';
 import type { Note } from './types';
 
 const fieldCls = 'w-full bg-transparent px-1 py-1 text-charcoal focus:outline-none';
 
+interface Text {
+  title: string;
+  body: string;
+}
+
+/** Text whose note may not exist: back in the box the next time it opens.
+ *  simplification: kept until the tab closes or reloads; localStorage is the way up. */
+let kept: Text | null = null;
+
+function keep(text: Text) {
+  kept = text;
+  toast.error('Your note may not have been saved. Its text is back in “Take a note…”.');
+}
+
 export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
+  const [start] = useState(() => kept);
   const [open, setOpen] = useState(false);
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
+  const [title, setTitle] = useState(start?.title ?? '');
+  const [body, setBody] = useState(start?.body ?? '');
   const [error, setError] = useState('');
   const busy = useRef(false);
+  // A create failed: the note may exist with only its answer lost, so nothing creates
+  // it again by itself; only the person's Close does.
+  const failed = useRef(start !== null);
+  const alive = useRef(true);
+  const text = useRef<Text>({ title, body });
+  const created = useRef(onCreated);
+  const closing = useRef<() => Promise<void>>(async () => {});
   // Fields lock while the note is on its way, so nothing typed is left out of it.
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    text.current = { title, body };
+    created.current = onCreated;
+  });
+
+  // Closing the page (Back to another app, a full page load) never unmounts: it closes
+  // the box like Close does, and the write goes out with keepalive. Never after a
+  // failure; a create in flight, or one that landed (the box is then empty), is not repeated.
+  useEffect(() => {
+    const onHide = () => {
+      if (!failed.current) void closing.current();
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+  }, []);
+
+  useEffect(() => {
+    alive.current = true;
+    kept = null;
+    return () => {
+      alive.current = false;
+      // A microtask, so StrictMode's remount is not a leave.
+      queueMicrotask(() => {
+        const left = text.current;
+        if (alive.current || busy.current || (!left.title.trim() && !left.body.trim())) return;
+        if (failed.current) keep(left);
+        else createNote({ title: left.title.trim(), body: left.body }).then(created.current, () => keep(left));
+      });
+    };
+  }, []);
 
   const close = async () => {
     if (busy.current) return;
@@ -28,16 +82,24 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
     setError('');
     try {
       onCreated(await createNote({ title: title.trim(), body }));
+      failed.current = false;
+      text.current = { title: '', body: '' };
       setTitle('');
       setBody('');
       setOpen(false);
     } catch (e) {
+      failed.current = true;
       setError(apiErrorMessage(e, 'Could not save the note. Try again.'));
+      if (!alive.current) keep({ title, body });
     } finally {
       busy.current = false;
       setSaving(false);
     }
   };
+
+  useEffect(() => {
+    closing.current = close;
+  });
 
   if (!open) {
     return (
@@ -57,7 +119,7 @@ export function Composer({ onCreated }: { onCreated: (note: Note) => void }) {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) void close();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') void close();
+        if (e.key === 'Escape' && !e.nativeEvent.isComposing) void close();
       }}
     >
       <input

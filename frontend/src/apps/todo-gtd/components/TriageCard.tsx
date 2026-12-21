@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { apiErrorMessage } from '../../../core/api/client';
 import { createProject, updateTodo } from '../api';
 import { dropUndo, queueUndo } from '../undoQueue';
-import { toast } from '../toast';
+import { toast } from '../../../shared/toast/toast';
 import type { Todo, TodoProject, TodoStatus } from '../types';
 import { useListFilters } from '../useTodoMeta';
 import { parseTags } from '../util';

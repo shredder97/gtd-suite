@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { updateProject } from '../api';
-import { toast } from '../toast';
+import { toast } from '../../../shared/toast/toast';
 import type { TodoProject } from '../types';
 import { withOwnArea } from '../util';
 
