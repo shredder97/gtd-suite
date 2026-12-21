@@ -315,11 +315,23 @@ export function Boosts({
 }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  const [failed, setFailed] = useState(false);
+  const sending = useRef(false); // one boost out at a time
+  // Closes and clears once the boost lands (the box only if it still holds what was sent);
+  // a failure keeps both, to try again.
   const send = async (content: string) => {
-    if (!content.trim()) return;
-    setOpen(false);
-    setText('');
-    await onBoost(content.trim());
+    if (!content.trim() || sending.current) return;
+    sending.current = true;
+    setFailed(false);
+    try {
+      await onBoost(content.trim());
+      setOpen(false);
+      setText((now) => (now === content ? '' : now));
+    } catch {
+      setFailed(true);
+    } finally {
+      sending.current = false;
+    }
   };
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -374,6 +386,11 @@ export function Boosts({
                 className="w-20 rounded-full border border-bc-line bg-bc-canvas px-2 py-0.5 text-sm"
               />
             </form>
+            {failed && (
+              <span role="alert" className="whitespace-nowrap px-1 text-[13px] text-bc-unread">
+                That did not send.
+              </span>
+            )}
           </div>
         )}
       </div>

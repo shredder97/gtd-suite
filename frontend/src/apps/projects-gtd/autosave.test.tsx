@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+//
+// The smaller editors that save as they go (a column's name, the project's dates) and the
+// create boxes that keep what was typed until the server has it.
+import { act, type ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '../../core/api/client';
+import { resetDrafts } from '../../shared/autosave/useDraft';
+import type { Board, Column, Project } from './types';
+
+const api = vi.hoisted(() => ({
+  createCard: vi.fn(),
+  cardTemplates: vi.fn().mockResolvedValue([]),
+  updateColumn: vi.fn(),
+  updateBoard: vi.fn(),
+}));
+vi.mock('./api', () => api);
+vi.mock('./ProjectsShell', () => ({
+  ProjectsShell: ({ children }: { children: ReactNode }) => children,
+  usePeople: () => ({ people: [], reload: () => {} }),
+}));
+
+import { AddCard, ColumnName } from './BoardPage';
+import { DatesEditor } from './CheckinsPage';
+
+const COLUMN = { id: 2, board_id: 1, name: 'Doing', position: 0, cards: [] } as unknown as Column;
+const BOARD = { id: 1, name: 'B', columns: [COLUMN] } as unknown as Board;
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  resetDrafts();
+  act(() => root.unmount());
+  host.remove();
+  vi.clearAllMocks();
+});
+
+const render = (node: ReactNode) => act(async () => root.render(node));
+const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name)!;
+const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) =>
+  act(async () => {
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+const submit = (el: Element) =>
+  act(async () => {
+    el.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+
+it('a new card clears the box only if it still holds what was sent, and one batch goes at a time', async () => {
+  const setError = vi.fn();
+  await render(<AddCard board={BOARD} column={COLUMN} onAdded={async () => null} setError={setError} />);
+  await act(async () => button('+ Add a card').click());
+  const box = () => host.querySelector('textarea')!;
+  let finish!: () => void;
+  api.createCard.mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
+  await type(box(), 'Alpha');
+  await submit(box());
+  await submit(box()); // a second Enter while the first is out sends nothing
+  await type(box(), 'Alpha and more');
+  await act(async () => finish());
+  expect(api.createCard).toHaveBeenCalledTimes(1);
+  expect(api.createCard).toHaveBeenCalledWith(1, 2, 'Alpha');
+  expect(box().value).toBe('Alpha and more');
+  api.createCard.mockResolvedValueOnce({});
+  await submit(box());
+  expect(box().value).toBe('');
+  expect(setError).not.toHaveBeenCalled();
+});
+
+it('a paste that fails part way keeps the failed line and those after it, and nothing already added', async () => {
+  const setError = vi.fn();
+  await render(<AddCard board={BOARD} column={COLUMN} onAdded={async () => null} setError={setError} />);
+  await act(async () => button('+ Add a card').click());
+  api.createCard.mockResolvedValueOnce({}).mockRejectedValueOnce(new ApiError(422, null, 'Too long.'));
+  const paste = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'One\nTwo\nThree' } });
+  await act(async () => {
+    host.querySelector('textarea')!.dispatchEvent(paste);
+  });
+  expect(api.createCard.mock.calls.map((c) => c[2])).toEqual(['One', 'Two']);
+  expect(host.querySelector('textarea')!.value).toBe('Two\nThree');
+  expect(setError).toHaveBeenCalledWith('Too long.');
+  // Sent again from the box, the two lines are two cards.
+  api.createCard.mockResolvedValue({});
+  await submit(host.querySelector('textarea')!);
+  expect(api.createCard.mock.calls.slice(2).map((c) => c[2])).toEqual(['Two', 'Three']);
+  expect(host.querySelector('textarea')!.value).toBe('');
+});
+
+it("a column's name: Escape puts it back, a refusal keeps it, leaving the page saves it", async () => {
+  const onClose = vi.fn();
+  const name = () => host.querySelector<HTMLInputElement>('[aria-label="Column name"]')!;
+  await render(<ColumnName column={COLUMN} onSaved={() => {}} onClose={onClose} />);
+  await type(name(), 'Doing now');
+  await act(async () => name().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(api.updateColumn).not.toHaveBeenCalled();
+  expect(name().value).toBe('Doing');
+
+  api.updateColumn.mockRejectedValueOnce(new ApiError(422, null, 'Name too long.'));
+  await type(name(), 'Doing now');
+  await submit(name());
+  expect(api.updateColumn).toHaveBeenCalledWith(2, { name: 'Doing now' });
+  expect(name().value).toBe('Doing now');
+  expect(host.textContent).toContain('Name too long.');
+  expect(onClose).toHaveBeenCalledTimes(1);
+
+  api.updateColumn.mockResolvedValueOnce({ ...BOARD, columns: [{ ...COLUMN, name: 'In progress' }] });
+  await type(name(), 'In progress');
+  await act(async () => root.unmount());
+  await act(() => new Promise((r) => setTimeout(r)));
+  expect(api.updateColumn).toHaveBeenLastCalledWith(2, { name: 'In progress' });
+  root = createRoot(host); // for afterEach
+});
+
+it("the project's dates travel as a pair, keep a refused end to correct, and Close ends it", async () => {
+  const onDone = vi.fn();
+  const project = { id: 1, starts_on: '2026-12-01', ends_on: '2026-12-10', updated_at: 'a' } as Project;
+  await render(<DatesEditor project={project} onDone={onDone} />);
+  const ends = host.querySelector<HTMLInputElement>('[aria-label="Ends"]')!;
+  api.updateBoard.mockRejectedValueOnce(new ApiError(422, null, 'The end is before the start.'));
+  await type(ends, '2026-11-01');
+  await act(async () => ends.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
+  expect(api.updateBoard).toHaveBeenCalledWith(1, { starts_on: '2026-12-01', ends_on: '2026-11-01' });
+  expect(host.textContent).toContain('The end is before the start.');
+  expect(ends.value).toBe('2026-11-01');
+  api.updateBoard.mockResolvedValueOnce({ ...project, ends_on: '2026-12-20', updated_at: 'b' });
+  await type(ends, '2026-12-20');
+  await submit(ends);
+  expect(api.updateBoard).toHaveBeenLastCalledWith(1, { starts_on: '2026-12-01', ends_on: '2026-12-20' });
+  expect(onDone).toHaveBeenCalledTimes(1);
+});

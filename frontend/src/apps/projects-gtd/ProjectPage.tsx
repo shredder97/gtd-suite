@@ -3,6 +3,9 @@
 // the next actions of the Todo project it is the home of (when it is one's), then a
 // card for each tool with a live preview, and the dashed "+" that adds one.
 import { useCallback, useEffect, useState } from 'react';
+import { ConflictNote } from '../../shared/autosave/ConflictNote';
+import { SaveStatus } from '../../shared/autosave/SaveStatus';
+import { useDraft } from '../../shared/autosave/useDraft';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { apiErrorMessage } from '../../core/api/client';
 import { listTodos } from '../todo-gtd/api';
@@ -204,27 +207,44 @@ const PREVIEW: Record<Tool, (p: { project: Project }) => React.JSX.Element> = {
   kanban_board: CardPreview,
 };
 
-/** The project's tools: on or off, renamed, in order (••• → Change tools, and the + tile). */
+/** The project's tools: on or off, renamed, in order (••• → Change tools, and the + tile). The
+ *  whole list is one entry: a tick or a move saves at once, a name on leaving it. */
 function ToolsEditor({
+  projectId,
   dock,
-  onSave,
+  onSaved,
   onClose,
 }: {
+  projectId: number;
   dock: DockEntry[];
-  onSave: (d: DockEntry[]) => Promise<void>;
+  onSaved: () => void;
   onClose: () => void;
 }) {
-  const [draft, setDraft] = useState(dock);
-  const [error, setError] = useState('');
+  // The dock as it was when the editor opened: it has no version, so each answer replaces it.
+  const [opened] = useState(() => ({ dock }));
+  const d = useDraft<{ dock: DockEntry[] }, { dock: DockEntry[] }>(`dock:${projectId}`, {
+    record: opened,
+    open: (r) => ({ dock: r.dock }),
+    // A blank name is not sent: the server needs one.
+    payload: (f) => ({
+      dock: f.dock.some((t) => !t.title.trim()) ? undefined : f.dock.map((t) => ({ ...t, title: t.title.trim() })),
+    }),
+    write: async (fields) => ({ dock: await setDock(projectId, fields.dock as DockEntry[]) }),
+    onSaved,
+  });
+  const draft = d.draft.dock;
   const set = (i: number, patch: Partial<DockEntry>) =>
-    setDraft((d) => d.map((t, n) => (n === i ? { ...t, ...patch } : t)));
-  const swap = (i: number, j: number) =>
-    setDraft((d) => {
-      if (j < 0 || j >= d.length) return d;
-      const next = [...d];
-      [next[i], next[j]] = [next[j], next[i]];
-      return next;
-    });
+    d.edit({ dock: draft.map((t, n) => (n === i ? { ...t, ...patch } : t)) });
+  const pick = (next: DockEntry[]) => {
+    d.edit({ dock: next });
+    void d.save('dock');
+  };
+  const swap = (i: number, j: number) => {
+    if (j < 0 || j >= draft.length) return;
+    const next = [...draft];
+    [next[i], next[j]] = [next[j], next[i]];
+    pick(next);
+  };
   return (
     <div role="dialog" aria-label="Change tools" className="mt-4 rounded-lg border border-bc-line bg-bc-wash p-4">
       <h2 className="text-lg font-bold">Change tools</h2>
@@ -239,13 +259,14 @@ function ToolsEditor({
                 type="checkbox"
                 className="bc-checkbox"
                 checked={t.enabled}
-                onChange={(e) => set(i, { enabled: e.target.checked })}
+                onChange={(e) => pick(draft.map((x, n) => (n === i ? { ...x, enabled: e.target.checked } : x)))}
               />
               <span className="sr-only">On</span>
             </label>
             <input
               value={t.title}
               onChange={(e) => set(i, { title: e.target.value })}
+              onBlur={(e) => d.leave(e, 'dock')}
               aria-label="Tool name"
               maxLength={100}
               className="bc-input max-w-60 flex-1 py-1"
@@ -261,24 +282,82 @@ function ToolsEditor({
           </li>
         ))}
       </ul>
-      {error && (
-        <p role="alert" className="mt-2 text-sm text-bc-unread">
-          {error}
-        </p>
-      )}
-      <div className="mt-3 flex gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <button
           type="button"
           className="bc-btn bc-btn-primary"
-          onClick={() => void onSave(draft).catch((e) => setError(apiErrorMessage(e, 'Could not save the tools.')))}
+          onClick={() => void d.close().then((r) => r && onClose())}
         >
-          Save changes
+          Close
         </button>
-        <button type="button" className="bc-btn" onClick={onClose}>
-          Cancel
-        </button>
+        <SaveStatus
+          status={d.status}
+          errorMessage={d.error}
+          onRetry={d.retry ? () => void d.save() : undefined}
+          onDiscard={() => {
+            d.discard();
+            onClose();
+          }}
+        />
       </div>
     </div>
+  );
+}
+
+type BoardInfo = { id: number; name: string; notes: string; updated_at: string };
+
+/** A project's name and description: the description saved after a pause, the name on leaving.
+ *  Boards have no version: the last write wins. */
+function InfoForm({ project, onClose }: { project: BoardInfo; onClose: () => void }) {
+  const d = useDraft<BoardInfo, { name: string; notes: string }>(`project:${project.id}`, {
+    record: project,
+    open: (r) => ({ name: r.name, notes: r.notes }),
+    payload: (f) => ({ name: f.name.trim() || undefined, notes: f.notes.trim() }),
+    write: (fields, latest) => updateBoard(latest.id, fields),
+    text: () => ['notes'],
+  });
+  return (
+    <form
+      className="max-w-2xl"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void d.close().then((r) => r && onClose());
+      }}
+    >
+      <input
+        value={d.draft.name}
+        onChange={(e) => d.edit({ name: e.target.value })}
+        onBlur={(e) => d.leave(e, 'name')}
+        aria-label="Project name"
+        maxLength={200}
+        className="bc-input bc-title text-2xl"
+      />
+      <textarea
+        value={d.draft.notes}
+        onChange={(e) => d.edit({ notes: e.target.value })}
+        onBlur={(e) => d.leave(e, 'notes')}
+        aria-label="Description"
+        maxLength={20000}
+        placeholder="Add a description"
+        rows={2}
+        className="bc-input mt-2"
+      />
+      {d.conflict && <ConflictNote onUseTheirs={d.useTheirs} onKeepMine={d.keepMine} />}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button type="submit" className="bc-btn bc-btn-primary">
+          Close
+        </button>
+        <SaveStatus
+          status={d.status}
+          errorMessage={d.error}
+          onRetry={d.retry ? () => void d.save() : undefined}
+          onDiscard={() => {
+            d.discard();
+            onClose();
+          }}
+        />
+      </div>
+    </form>
   );
 }
 
@@ -400,18 +479,13 @@ export function ProjectPage() {
   const [tools, setTools] = useState(false);
   const [dates, setDates] = useState(false);
   const [using, setUsing] = useState(false);
-  const [name, setName] = useState('');
-  const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
   const navigate = useNavigate();
 
   const load = useCallback(() => {
     getProject(id).then(
-      (p) => {
-        setProject(p);
-        setName(p.name);
-        setNotes(p.notes);
-      },
+      // An open name and description take a newer copy when nothing there is unsaved (useDraft).
+      (p) => setProject(p),
       (e) => setError(apiErrorMessage(e, 'Could not load this project.')),
     );
     getActivity({ project_id: id }).then(
@@ -440,22 +514,11 @@ export function ProjectPage() {
       </ProjectsShell>
     );
 
-  const saveDock = async (dock: DockEntry[]) => {
-    await setDock(id, dock);
-    setTools(false);
-    load();
-  };
   const addTool = (tool: Tool) =>
-    void saveDock(project.dock.map((t) => (t.tool === tool ? { ...t, enabled: true } : t)));
-  const saveInfo = async () => {
-    try {
-      await updateBoard(id, { name: name.trim(), notes: notes.trim() });
-      setEditing(false);
-      load();
-    } catch (e) {
-      setError(apiErrorMessage(e, 'Could not save the project.'));
-    }
-  };
+    void setDock(
+      id,
+      project.dock.map((t) => (t.tool === tool ? { ...t, enabled: true } : t)),
+    ).then(load);
   const on = project.dock.filter((t) => t.enabled);
 
   return (
@@ -552,38 +615,13 @@ export function ProjectPage() {
         )}
 
         {editing ? (
-          <form
-            className="max-w-2xl"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void saveInfo();
+          <InfoForm
+            project={project}
+            onClose={() => {
+              setEditing(false);
+              load();
             }}
-          >
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              aria-label="Project name"
-              maxLength={200}
-              className="bc-input bc-title text-2xl"
-            />
-            <textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              aria-label="Description"
-              maxLength={20000}
-              placeholder="Add a description"
-              rows={2}
-              className="bc-input mt-2"
-            />
-            <div className="mt-2 flex gap-2">
-              <button type="submit" className="bc-btn bc-btn-primary" disabled={!name.trim()}>
-                Save changes
-              </button>
-              <button type="button" className="bc-btn" onClick={() => setEditing(false)}>
-                Cancel
-              </button>
-            </div>
-          </form>
+          />
         ) : (
           <header>
             <p className="flex items-start gap-2 text-[16px] text-bc-subtle">
@@ -624,7 +662,7 @@ export function ProjectPage() {
         )}
         {project.status === 'active' && <NeedleBox projectId={id} latest={project.needle} onMoved={load} />}
 
-        {tools && <ToolsEditor dock={project.dock} onSave={saveDock} onClose={() => setTools(false)} />}
+        {tools && <ToolsEditor projectId={id} dock={project.dock} onSaved={load} onClose={() => setTools(false)} />}
 
         {project.spotlight.length > 0 && (
           <section aria-label="Spotlight" className="mt-6">

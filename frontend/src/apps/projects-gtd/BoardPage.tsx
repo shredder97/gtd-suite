@@ -10,6 +10,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, apiErrorMessage } from '../../core/api/client';
+import { SaveStatus } from '../../shared/autosave/SaveStatus';
+import { useDraft } from '../../shared/autosave/useDraft';
 import { todayStr } from '../todo-gtd/util';
 import {
   exportBoard,
@@ -217,7 +219,7 @@ function CardTile({
 
 // ── Adding cards: Enter adds and stays open; pasting lines adds one card each ─
 
-function AddCard({
+export function AddCard({
   board,
   column,
   onAdded,
@@ -234,11 +236,29 @@ function AddCard({
   useEffect(() => {
     if (open) cardTemplates().then(setTemplates, () => {});
   }, [open]);
-  const add = async (titles: string[]) => {
+  const sending = useRef(false); // one batch out at a time
+  const [busy, setBusy] = useState(false);
+  // One card per line, in turn. `sent` is the box as submitted (null: a paste, which never
+  // reached the box). Success clears the box only if it still holds what was sent; a failure
+  // keeps the failed line and the ones after it, never those already added, nor newer typing.
+  const add = async (titles: string[], sent: string | null) => {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    let added = 0;
     try {
-      for (const t of titles) await createCard(board.id, column.id, t);
+      for (const t of titles) {
+        await createCard(board.id, column.id, t);
+        added++;
+      }
+      if (sent !== null) setTitle((now) => (now === sent ? '' : now));
     } catch (e) {
       setError(apiErrorMessage(e, 'Could not add the card.'));
+      const left = titles.slice(added).join('\n');
+      setTitle((now) => (sent !== null ? (now === sent ? left : now) : now.trim() ? `${now}\n${left}` : left));
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
     await onAdded();
   };
@@ -268,11 +288,11 @@ function AddCard({
       className="mt-2"
       onSubmit={(e) => {
         e.preventDefault();
-        const t = title.trim();
-        if (t) {
-          setTitle('');
-          void add([t]);
-        }
+        const lines = title
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (lines.length) void add(lines.slice(0, 50), title);
       }}
     >
       <textarea
@@ -289,9 +309,9 @@ function AddCard({
             .split(/\r?\n/)
             .map((l) => l.trim())
             .filter(Boolean);
-          if (lines.length > 1) {
+          if (lines.length > 1 && !sending.current) {
             e.preventDefault();
-            void add(lines.slice(0, 50));
+            void add(lines.slice(0, 50), null);
           }
         }}
         onKeyDown={(e) => {
@@ -307,7 +327,7 @@ function AddCard({
         className="bc-input text-[14px]"
       />
       <div className="mt-1 flex gap-2">
-        <button type="submit" className="bc-btn bc-btn-primary bc-btn-sm" disabled={!title.trim()}>
+        <button type="submit" className="bc-btn bc-btn-primary bc-btn-sm" disabled={busy || !title.trim()}>
           Add card
         </button>
         <button
@@ -398,13 +418,110 @@ function Slim({
   );
 }
 
+// A column's name while it is being changed: it saves on leaving the box, and when the page
+// is left; Escape puts it back. A failed save keeps the typed name, with Try again.
+export function ColumnName({ column, onSaved, onClose }: { column: Column; onSaved: () => void; onClose: () => void }) {
+  const d = useDraft<Column, { name: string }>(`column:${column.id}:name`, {
+    record: column,
+    open: (r) => ({ name: r.name }),
+    payload: (f) => ({ name: f.name.trim() || undefined }),
+    write: async (fields, latest) =>
+      (await updateColumn(latest.id, fields)).columns.find((c) => c.id === latest.id) ?? { ...latest, ...fields },
+    onSaved,
+  });
+  const cancel = () => {
+    d.discard();
+    onClose();
+  };
+  const finish = async () => {
+    if (!d.draft.name.trim()) d.discard(); // a blank name keeps the old one
+    if (await d.close()) onClose();
+  };
+  return (
+    <form
+      className="flex-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void finish();
+      }}
+    >
+      <input
+        autoFocus
+        value={d.draft.name}
+        onChange={(e) => d.edit({ name: e.target.value })}
+        onBlur={(e) => {
+          if (!(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-discard]'))) void finish();
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') cancel();
+        }}
+        aria-label="Column name"
+        maxLength={500}
+        className="bc-input py-0.5 text-[15px] font-bold"
+      />
+      {d.error && (
+        <SaveStatus
+          status={d.status}
+          errorMessage={d.error}
+          className="block"
+          onRetry={d.retry ? () => void d.save() : undefined}
+          onDiscard={cancel}
+        />
+      )}
+    </form>
+  );
+}
+
+// The card limit: saves on leaving the box and on Set, which also closes it.
+function CardLimit({ column, onSaved, onClose }: { column: Column; onSaved: () => void; onClose: () => void }) {
+  const d = useDraft<Column, { limit: string }>(`column:${column.id}:limit`, {
+    record: column,
+    open: (r) => ({ limit: String(r.card_limit ?? '') }),
+    payload: (f) => ({ card_limit: f.limit ? Number(f.limit) : null }),
+    write: async (fields, latest) =>
+      (await updateColumn(latest.id, fields)).columns.find((c) => c.id === latest.id) ?? { ...latest, ...fields },
+    onSaved,
+  });
+  return (
+    <form
+      className="mb-2 rounded bg-bc-canvas p-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void d.close().then((saved) => saved && onClose());
+      }}
+    >
+      <div className="flex gap-1">
+        <input
+          type="number"
+          min={1}
+          value={d.draft.limit}
+          onChange={(e) => d.edit({ limit: e.target.value })}
+          onBlur={(e) => d.leave(e, 'limit')}
+          placeholder="No limit"
+          aria-label="Card limit"
+          className="bc-input py-1 text-[14px]"
+        />
+        <button type="submit" className="bc-btn bc-btn-sm">
+          Set
+        </button>
+      </div>
+      {d.error && (
+        <SaveStatus
+          status={d.status}
+          errorMessage={d.error}
+          className="block"
+          onRetry={d.retry ? () => void d.save() : undefined}
+        />
+      )}
+    </form>
+  );
+}
+
 function ColumnView(p: ColumnProps) {
   const { board, column, color, cards, today, work, reload, setError } = p;
   const [over, setOver] = useState(false);
   const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(column.name);
   const [panel, setPanel] = useState<'' | 'color' | 'limit' | 'move' | 'sort'>('');
-  const [limit, setLimit] = useState(String(column.card_limit ?? ''));
   const index = work.findIndex((c) => c.id === column.id);
   const fixed = column.kind !== 'column';
   const act = async (write: () => Promise<unknown>, fallback: string) => {
@@ -488,25 +605,7 @@ function ColumnView(p: ColumnProps) {
     >
       <header className="flex min-h-10 items-center gap-1.5 px-1">
         {editing ? (
-          <form
-            className="flex-1"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setEditing(false);
-              if (name.trim() && name.trim() !== column.name)
-                void act(() => updateColumn(column.id, { name: name.trim() }), 'Could not rename the column.');
-            }}
-          >
-            <input
-              autoFocus
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              onBlur={(e) => e.currentTarget.form?.requestSubmit()}
-              aria-label="Column name"
-              maxLength={500}
-              className="bc-input py-0.5 text-[15px] font-bold"
-            />
-          </form>
+          <ColumnName column={column} onSaved={() => void reload()} onClose={() => setEditing(false)} />
         ) : (
           <h2 className="flex-1 truncate text-[15px] font-bold" onDoubleClick={() => setEditing(true)}>
             {column.name}
@@ -532,32 +631,7 @@ function ColumnView(p: ColumnProps) {
           />
         </div>
       )}
-      {panel === 'limit' && (
-        <form
-          className="mb-2 flex gap-1 rounded bg-bc-canvas p-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setPanel('');
-            void act(
-              () => updateColumn(column.id, { card_limit: limit ? Number(limit) : null }),
-              'Could not set the limit.',
-            );
-          }}
-        >
-          <input
-            type="number"
-            min={1}
-            value={limit}
-            onChange={(e) => setLimit(e.target.value)}
-            placeholder="No limit"
-            aria-label="Card limit"
-            className="bc-input py-1 text-[14px]"
-          />
-          <button type="submit" className="bc-btn bc-btn-sm">
-            Set
-          </button>
-        </form>
-      )}
+      {panel === 'limit' && <CardLimit column={column} onSaved={() => void reload()} onClose={() => setPanel('')} />}
       {panel === 'move' && (
         <div className="mb-2 rounded bg-bc-canvas p-2 text-[14px]">
           <p className="font-semibold">Move all {column.cards.length} cards to…</p>
@@ -704,6 +778,8 @@ function BoardContent({ boardId }: { boardId: number }) {
   const [rules, setRules] = useState<Rule[]>([]);
   const [newColumn, setNewColumn] = useState('');
   const [addingColumn, setAddingColumn] = useState(false);
+  const addingSent = useRef(false); // one new column out at a time
+  const columnBox = useRef(''); // the box as typed, for the answer to compare
   const [moreFilters, setMoreFilters] = useState(false); // a phone shows the selects on request
   const { pathname } = useLocation();
   const dragging = useRef<number | null>(null);
@@ -767,6 +843,25 @@ function BoardContent({ boardId }: { boardId: number }) {
     },
     [reload],
   );
+  // Clears and closes the box only once the column is made and only if it still holds what was
+  // sent; a failure leaves the box open with the name, and the error.
+  const addNewColumn = async (name: string, sent: string) => {
+    addingSent.current = true;
+    setError('');
+    try {
+      await addColumn(boardId, name);
+      if (columnBox.current === sent) {
+        columnBox.current = '';
+        setNewColumn('');
+        setAddingColumn(false);
+      }
+    } catch (e) {
+      setError(apiErrorMessage(e, 'Could not add the column.'));
+    } finally {
+      addingSent.current = false;
+    }
+    await reload();
+  };
 
   // Trello's single keys, on the card under the mouse; f, x, q and ; anywhere.
   useEffect(() => {
@@ -1129,17 +1224,16 @@ function BoardContent({ boardId }: { boardId: number }) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const n = newColumn.trim();
-                  if (n) {
-                    setNewColumn('');
-                    setAddingColumn(false);
-                    void act(() => addColumn(board.id, n), 'Could not add the column.');
-                  }
+                  if (n && !addingSent.current) void addNewColumn(n, newColumn);
                 }}
               >
                 <input
                   autoFocus
                   value={newColumn}
-                  onChange={(e) => setNewColumn(e.target.value)}
+                  onChange={(e) => {
+                    columnBox.current = e.target.value;
+                    setNewColumn(e.target.value);
+                  }}
                   maxLength={500}
                   onBlur={() => {
                     if (!newColumn.trim()) setAddingColumn(false);
