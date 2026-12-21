@@ -1733,9 +1733,9 @@ describe('step 2 — notes without leaving triage', () => {
   });
 
   it('sends a queued notes edit when the PARENT swaps this card away', async () => {
-    // InboxPage keys the card by todo id, so promoting another queue row unmounts it — and
-    // `useAutoSave` abandons a queued trailing run at unmount. Neither the resolving-write
-    // flush nor the Edit flush covers this door, and it is the one triage uses most.
+    // InboxPage keys the card by todo id, so promoting another queue row unmounts it while a
+    // save is still out. Neither the resolving-write flush nor the Edit flush covers this
+    // door, and it is the one triage uses most.
     let land!: (t: Todo) => void;
     updateTodoMock.mockReturnValueOnce(
       new Promise<Todo>((r) => {
