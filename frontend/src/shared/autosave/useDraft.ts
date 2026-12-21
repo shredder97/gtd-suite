@@ -626,6 +626,19 @@ export function inTurn<T>(key: string, write: () => Promise<T>): Promise<T> {
   });
 }
 
+/** Throw away a record's draft, open or left behind after a failed save (its record was archived). */
+export function discardDraft(key: string) {
+  const e = entry(key);
+  if (!e) return;
+  reset(e);
+  if (!e.editors.size) drafts.delete(key);
+}
+
+/** The newest copy of a record the store has: its draft's, or one saved just before its draft closed. */
+export function savedRecord<R>(key: string): R | undefined {
+  return (entry<R, object>(key)?.latest ?? recent.get(key)?.record) as R | undefined;
+}
+
 /** Close every draft (of one group): true when everything is saved. */
 export async function flushDrafts(group?: string): Promise<boolean> {
   const all = [...drafts.values()].filter((e) => group === undefined || e.opts.group === group);
