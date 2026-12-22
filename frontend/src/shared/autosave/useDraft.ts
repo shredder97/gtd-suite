@@ -282,6 +282,14 @@ function stale(err: unknown): boolean {
   return !(d && typeof d === 'object' && ('list_changed' in d || 'brain_gone' in d));
 }
 
+/** What the status line says about a failure: never a validation error's raw JSON, which
+ *  a screen reader would announce. */
+function readable(err: unknown): string {
+  if (!(err instanceof ApiError)) return 'Could not reach the server.';
+  const raw = typeof err.detail === 'object' && err.detail !== null;
+  return raw && err.status < 500 ? 'the server rejected those values.' : apiErrorMessage(err, 'Could not save.');
+}
+
 /** `at`: the edit count when the failed request was made. */
 function fail<R, D>(e: Entry<R, D>, err: unknown, fields: Fields, at = e.edits) {
   const definite = err instanceof ApiError && err.status < 500;
@@ -289,7 +297,7 @@ function fail<R, D>(e: Entry<R, D>, err: unknown, fields: Fields, at = e.edits) 
   // fields): after any edit, what is there now is sent as usual.
   if (definite && e.edits !== at) return;
   const keys = Object.keys(fields);
-  e.error = err instanceof ApiError ? apiErrorMessage(err, 'Could not save.') : 'Could not reach the server.';
+  e.error = readable(err);
   e.failures++;
   // An action's failure (no keys) leaves a failed write's keys, and its Try again, as they are.
   if (!keys.length) return;
@@ -320,6 +328,8 @@ async function attempt<R, D>(e: Entry<R, D>, req: Req<R>): Promise<boolean> {
       else takeIn(e, next, fields, req, true);
       return true;
     } catch (err) {
+      // Discarded while out (Close without saving, the record deleted): nothing of it is kept.
+      if (e.discards !== req.discards) return false;
       if (stale(err) && e.opts.reload && !retried) {
         retried = true;
         try {
