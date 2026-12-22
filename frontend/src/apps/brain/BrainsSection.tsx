@@ -28,14 +28,21 @@ export function BrainsSection() {
   const [data, setData] = useState<BrainsView | null>(null);
   const [error, setError] = useState('');
   const navigate = useNavigate();
-  const load = () =>
-    getBrains().then(
+  // Reads can answer out of order: only the newest one's answer is shown. Never throws.
+  const reads = useRef(0);
+  const load = () => {
+    const n = ++reads.current;
+    return getBrains().then(
       (d) => {
+        if (n !== reads.current) return;
         setData(d);
         refreshBrains(d.brains);
       },
-      (e) => setError(apiErrorMessage(e, 'Could not load brains.')),
+      (e) => {
+        if (n === reads.current) setError(apiErrorMessage(e, 'Could not load brains.'));
+      },
     );
+  };
   useEffect(() => {
     void load();
   }, []);
@@ -78,9 +85,7 @@ export function BrainsSection() {
             key={creating ? 'new' : current!.id}
             brain={creating ? undefined : current}
             onSaved={async (b) => {
-              const d = await getBrains();
-              setData(d);
-              refreshBrains(d.brains);
+              await load(); // a failed read is not a failed save
               if (creating) {
                 selectBrain(b.id);
                 navigate(BRAINS);

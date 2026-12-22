@@ -328,6 +328,8 @@ async function attempt<R, D>(e: Entry<R, D>, req: Req<R>): Promise<boolean> {
       else takeIn(e, next, fields, req, true);
       return true;
     } catch (err) {
+      // Discarded while out (Close without saving, the record deleted): nothing of it is kept.
+      if (e.discards !== req.discards) return false;
       if (stale(err) && e.opts.reload && !retried) {
         retried = true;
         try {

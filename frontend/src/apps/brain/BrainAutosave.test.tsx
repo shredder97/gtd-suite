@@ -360,6 +360,43 @@ describe('a page', () => {
     await until(() => window.location.pathname === '/app', 'home');
     expect(await flushDrafts()).toBe(true);
   });
+
+  it('moves a page to the path its edit left by Back saved, unless another one was typed', async () => {
+    let land = () => {};
+    hook = (path, method, body) =>
+      path === PAGE && method === 'PUT' ? new Promise<Response>((r) => (land = () => r(write(page, body)))) : undefined;
+    await mount('/app/p/3');
+    await wait('version 1');
+    await click('Edit');
+    await type('[aria-label="Path"]', 'people/sam2');
+    await act(async () => window.history.back());
+    await wait('Move to brain…');
+    await click('Move to brain…');
+    await click('Move');
+    expect(calls('/api/app/brain/move', 'POST')).toEqual([]);
+    await act(async () => land());
+    await until(() => calls('/api/app/brain/move', 'POST').length === 1, 'moved');
+    expect(sent('/api/app/brain/move', 'POST')[0]).toMatchObject({ expected_version: 2, path: 'people/sam2' });
+  });
+
+  it('a Close that lands after a brain switch stays on the new brain', async () => {
+    let land = () => {};
+    hook = (path, method, body) =>
+      path === PAGE && method === 'PUT' ? new Promise<Response>((r) => (land = () => r(write(page, body)))) : undefined;
+    await mount('/app/p/3?edit=1');
+    await until(() => !!q('[aria-label="The page"]'), 'the editor');
+    await type('[aria-label="The page"]', 'Sam walks.');
+    await click('Close');
+    await act(async () => q<HTMLButtonElement>('[aria-label="Switch brain"]').click());
+    await click('Work');
+    await until(() => window.location.pathname === '/app', 'the new brain');
+    const reads = calls(PAGE, 'GET').length;
+    await act(async () => land());
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(page.body).toBe('Sam walks.');
+    expect(window.location.pathname).toBe('/app');
+    expect(calls(PAGE, 'GET').length).toBe(reads);
+  });
 });
 
 describe('a memory', () => {
@@ -425,6 +462,19 @@ describe('a memory', () => {
     expect(q<HTMLInputElement>('[aria-label="The memory"]').value).toBe('Short answers');
   });
 
+  it('a memory closed single-spaced by the server still takes in a later copy from the list', async () => {
+    await open('Short answers');
+    await type('[aria-label="The memory"]', 'More  answers ');
+    await click('Close');
+    await until(() => memories[0].text === 'More answers', 'saved single-spaced');
+    await until(() => !q('[aria-label="The memory"]'), 'the editor closed');
+    // An AI rewrites and locks it; a lock on memory 2 reloads the list.
+    Object.assign(memories[0], { text: 'Other answers', locked: true, version: 3, updated_by: 'Claude' });
+    await act(async () => q<HTMLButtonElement>('li:nth-child(2) [aria-label="Lock: no AI can change it"]').click());
+    await wait('Other answers');
+    expect(q('[aria-label="Unlock: let AIs change it"]')).toBeTruthy();
+  });
+
   it('leaves nothing unsaved behind once a memory whose save failed is forgotten', async () => {
     await open('Short answers');
     hook = (path, method) => (path === MEMORY && method === 'PUT' ? json({ detail: 'Down' }, 500) : undefined);
@@ -479,6 +529,33 @@ describe("a brain's settings", () => {
     await click('Brain');
     await until(() => sent(BRAIN).length === 1, 'the rule saved');
     expect(sent(BRAIN)[0]).toEqual({ rules: ['Rule A, edited', 'Rule B'] });
+  });
+
+  it('shows the newest name when the reads after two saves answer out of order', async () => {
+    await open();
+    let first = () => {};
+    let held = false;
+    hook = (path, method) => {
+      if (path !== '/api/app/brains' || method !== 'GET' || held) return undefined;
+      held = true;
+      const old = json({
+        brains: structuredClone(brains),
+        caps: { brains: 10, links: 3, raisable: false },
+        link_brains: [11],
+      });
+      return new Promise<Response>((r) => (first = () => r(old)));
+    };
+    await type('[aria-label="Brain name"]', 'First');
+    await key('[aria-label="Brain name"]', 'Enter');
+    await until(() => sent(BRAIN).length === 1, 'the first name saved');
+    await type('[aria-label="Brain name"]', 'Second');
+    await key('[aria-label="Brain name"]', 'Enter');
+    await until(() => sent(BRAIN).length === 2, 'the second name saved');
+    await wait('Editing Second');
+    await act(async () => first());
+    await act(async () => new Promise((r) => setTimeout(r, 30)));
+    expect(host.textContent).toContain('Editing Second');
+    expect(q('[aria-label="Switch brain"]').textContent).toContain('Second');
   });
 
   it('keeps saving while the brains list it reloads after a save is slow', async () => {

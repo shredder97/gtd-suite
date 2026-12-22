@@ -563,6 +563,62 @@ describe('Sites', () => {
     expect(await flushDrafts()).toBe(true);
   });
 
+  it('leaves nothing behind when a note save still out fails after its page is deleted', async () => {
+    resetDrafts();
+    await show();
+    let fail: (e: Error) => void = () => {};
+    api.updateSite.mockReturnValue(new Promise((_, no) => (fail = no)));
+    await act(async () => {
+      button('Note & folder').click();
+    });
+    const note = host.querySelector<HTMLInputElement>('li input[placeholder="Who it is for"]')!;
+    await act(async () => type(note, 'For Dana'));
+    await act(async () => {
+      note.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    });
+    expect(api.updateSite).toHaveBeenCalledWith(PAGE.id, { note: 'For Dana' });
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true),
+    );
+    api.deleteSite.mockResolvedValue(undefined);
+    api.listSites.mockResolvedValue({ sites: [], caps: { pages: 5, links: 0 } });
+    await act(async () => {
+      button('Delete').click();
+    });
+    await act(async () => fail(new Error('not found')));
+    expect(await flushDrafts()).toBe(true);
+  });
+
+  it('duplicates a page only once its note is saved, and not when that save fails', async () => {
+    resetDrafts();
+    await show();
+    let land = () => {};
+    api.updateSite.mockReturnValueOnce(new Promise((ok) => (land = () => ok({ ...PAGE, note: 'For Dana' }))));
+    api.copySite.mockResolvedValue({ ...PAGE, id: 4, address: 'https://sites.example/menu-P2xR8sLm4Q' });
+    await act(async () => {
+      button('Note & folder').click();
+    });
+    const note = host.querySelector<HTMLInputElement>('li input[placeholder="Who it is for"]')!;
+    await act(async () => type(note, 'For Dana'));
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(api.updateSite).toHaveBeenCalledWith(PAGE.id, { note: 'For Dana' });
+    expect(api.copySite).not.toHaveBeenCalled();
+    await act(async () => land());
+    expect(api.copySite).toHaveBeenCalledWith(PAGE.id);
+    // A note that will not save stops the copy.
+    api.updateSite.mockRejectedValue(new Error('offline'));
+    await act(async () => type(note, 'For Sam'));
+    await act(async () => {
+      button('Duplicate').click();
+    });
+    expect(api.copySite).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain('the note isn’t saved yet');
+    resetDrafts(); // the failed note stays in the shared store otherwise
+  });
+
   it('publishes a pasted page and shows its address', async () => {
     await show({}, []);
     api.createPage.mockResolvedValue(PAGE);

@@ -13,8 +13,8 @@ export function MoveToBrain({
 }: {
   kind: 'memory' | 'page';
   id: number;
-  /** Saves any open edit first: the version to move, or null to stop (it says why). */
-  ready: () => Promise<number | null>;
+  /** Saves any open edit first: the record as saved, or null to stop (it says why). */
+  ready: () => Promise<{ version: number; path?: string } | null>;
   path?: string;
   onMoved: () => void;
 }) {
@@ -22,7 +22,9 @@ export function MoveToBrain({
   const destinations = selection.brains.filter((b) => b.id !== selection.id && b.status === 'active');
   const [open, setOpen] = useState(false);
   const [to, setTo] = useState(destinations[0]?.id ?? 0);
-  const [newPath, setNewPath] = useState(path ?? '');
+  // The path as typed here; until then the page's own, which a save on its way may still change.
+  const [typed, setTyped] = useState<string | null>(null);
+  const newPath = typed ?? path ?? '';
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   if (!destinations.length) return null;
@@ -30,12 +32,12 @@ export function MoveToBrain({
     setBusy(true);
     setError('');
     try {
-      const version = await ready();
-      if (version === null) {
+      const saved = await ready();
+      if (saved === null) {
         setError('Your edit isn’t saved yet, so it wasn’t moved.');
         return;
       }
-      await moveToBrain(kind, id, to, version, kind === 'page' ? newPath : undefined);
+      await moveToBrain(kind, id, to, saved.version, kind === 'page' ? (typed ?? saved.path) : undefined);
       onMoved();
       setOpen(false);
     } catch (e) {
@@ -64,7 +66,7 @@ export function MoveToBrain({
           {kind === 'page' && (
             <label className="block text-sm">
               Destination path
-              <input className={brainField} value={newPath} onChange={(e) => setNewPath(e.target.value)} />
+              <input className={brainField} value={newPath} onChange={(e) => setTyped(e.target.value)} />
             </label>
           )}
           <div className="flex flex-wrap gap-2">

@@ -5,7 +5,7 @@
 // page is not worth a version). A Markdown page's frontmatter shows as a
 // properties box, and its [[links]] (wikilinks.ts) are resolved in one batch when it opens:
 // a known one opens that page, an unknown one stays text with a dotted underline.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Components } from 'react-markdown';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ApiError, apiErrorMessage } from '../../core/api/client';
@@ -13,7 +13,7 @@ import { ConflictNote } from '../../shared/autosave/ConflictNote';
 import { SaveStatus } from '../../shared/autosave/SaveStatus';
 import { flushDrafts, savedRecord, useDraft } from '../../shared/autosave/useDraft';
 import { Markdown } from '../notes-gtd/Markdown';
-import { selectedBrain } from '../todo-gtd/brainSelection';
+import { brainGeneration, selectedBrain } from '../todo-gtd/brainSelection';
 import { useSession } from '../todo-gtd/session';
 import { download, getPage, resolveLinks, sharePage, updatePage } from './api';
 import { BrainShell } from './BrainShell';
@@ -187,13 +187,7 @@ export function PageView() {
             <button type="button" onClick={() => setParams({ edit: '1' })} className="cb-btn px-4 py-1.5 text-sm">
               Edit
             </button>
-            <MoveToBrain
-              kind="page"
-              id={id}
-              path={page.path}
-              ready={async () => (await ready())?.version ?? null}
-              onMoved={() => navigate('/')}
-            />
+            <MoveToBrain kind="page" id={id} path={page.path} ready={ready} onMoved={() => navigate('/')} />
             <button type="button" onClick={() => setHistory(true)} className="cb-btn-ghost">
               History
             </button>
@@ -333,8 +327,17 @@ function PageEditor({
       onNotice(removedNote(p.removed));
     },
   });
+  // A Close that lands after a brain switch, or after the editor went, leaves the screen alone.
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
   const close = async () => {
-    if (await d.close()) onClose();
+    const generation = brainGeneration();
+    if ((await d.close()) && live.current && generation === brainGeneration()) onClose();
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -302,7 +302,11 @@ function MemoryRow({
   };
   const close = async () => {
     if (!collapse(d.draft.text)) d.edit({ text: latest.text }); // a blank memory keeps the saved text
-    if (await d.close()) setEditing(false);
+    const saved = await d.close();
+    if (!saved) return;
+    // As the server keeps it (single-spaced): a later copy from the list is taken in again.
+    d.edit({ text: saved.text });
+    setEditing(false);
   };
   return (
     <li className={`group py-2.5 ${fresh ? 'cb-new rounded-lg' : ''}`}>
@@ -356,7 +360,7 @@ function MemoryRow({
         <MoveToBrain
           kind="memory"
           id={m.id}
-          ready={async () => (await d.close())?.version ?? null}
+          ready={d.close}
           onMoved={() => {
             setEditing(false);
             void reload();

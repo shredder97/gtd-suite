@@ -8,7 +8,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FocusEvent } from
 import { SITE_MAX_BYTES } from './types';
 import { apiErrorMessage } from '../../core/api/client';
 import { SaveStatus } from '../../shared/autosave/SaveStatus';
-import { discardDraft, useDraft } from '../../shared/autosave/useDraft';
+import { discardDraft, flushDrafts, useDraft } from '../../shared/autosave/useDraft';
 import { CopyButton } from '../todo-gtd/components/CopyButton';
 import { ExtensionCard } from '../../plans/offers';
 import { useSession } from '../todo-gtd/session';
@@ -255,6 +255,7 @@ function Details({ site, onSaved, onClose }: { site: Site; onSaved: (site: Site)
     payload: (v) => ({ note: v.note.trim(), folder: v.folder.split(/\s+/).filter(Boolean).join(' ') }),
     write: (fields, latest) => updateSite(latest.id, fields),
     text: () => ['note'],
+    group: `site:${site.id}`,
     onSaved,
   });
   const close = async () => {
@@ -571,7 +572,18 @@ function Row({
             type="button"
             disabled={busy}
             className={smallBtn}
-            onClick={() => void run(() => copySite(site.id), 'Could not duplicate it — try again.', onMade)}
+            onClick={() =>
+              void run(
+                async () => {
+                  // A copy is of what is saved: a note or folder on its way lands first.
+                  if (!(await flushDrafts(`site:${site.id}`)))
+                    throw new Error('That wasn’t done: the note isn’t saved yet. Finish it first.');
+                  return copySite(site.id);
+                },
+                'Could not duplicate it — try again.',
+                onMade,
+              )
+            }
           >
             Duplicate
           </button>

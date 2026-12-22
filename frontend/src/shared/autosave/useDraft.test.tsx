@@ -1113,6 +1113,22 @@ describe('when it goes wrong (rules 11 to 13)', () => {
     expect(h.status).toBe('saved');
     expect(server.title).toBe('Trip');
   });
+
+  it('discard with a write out that then fails: nothing is kept, no error shows and nothing is left behind', async () => {
+    held = hold = gate();
+    failNext = new ApiError(500, 'boom', 'API error 500: boom');
+    await mount(<Editor />);
+    await step(() => {
+      h.edit({ notes: 'N' });
+      void h.save('notes');
+    });
+    await step(() => h.discard());
+    await step(() => held.resolve());
+    expect(h.status).toBe('saved');
+    expect(h.error).toBeFalsy();
+    expect(h.draft).toMatchObject({ notes: 'Pack' });
+    expect(await flushDrafts()).toBe(true);
+  });
 });
 
 describe('a write that failed with no answer (uncertain)', () => {
