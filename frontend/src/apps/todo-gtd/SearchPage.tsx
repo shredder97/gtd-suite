@@ -3,9 +3,11 @@ import { useSearchParams } from 'react-router-dom';
 import { listTodos } from './api';
 import { STATUS_META, TODO_STATUS_ORDER } from './constants';
 import { ContextRename } from './components/ContextRename';
+import { SortSelect } from './components/SortSelect';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { TodoRow } from './components/TodoRow';
 import { useRowActions, useTodosChanged } from './hooks';
+import { sortTodos, useListSort } from './listSort';
 import { toast } from './toast';
 import { EmptyState, LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo, TodoStatus } from './types';
@@ -23,6 +25,7 @@ export function SearchPage() {
   const [context, setContext] = useState('');
   const [todos, setTodos] = useState<Todo[] | null>(null);
   const [failed, setFailed] = useState(false);
+  const [sort, setSort] = useListSort('search');
   const [editTodo, setEditTodo] = useState<Todo | null>(null);
   const { projects, filters, refreshMeta } = useTodoMeta();
 
@@ -73,7 +76,11 @@ export function SearchPage() {
   if (query) {
     for (const s of TODO_STATUS_ORDER) {
       const items = visible.filter((t) => t.status === s);
-      if (items.length) groups.push({ key: s, title: STATUS_META[s].label, items });
+      // Finished items keep the server's order.
+      // simplification: a search answers its first 500 matches, so only those are sorted
+      // (sorting on the server would lift it); the browse view below loads every open to-do.
+      const sorted = OPEN_STATUSES.includes(s) ? sortTodos(items, sort) : items;
+      if (items.length) groups.push({ key: s, title: STATUS_META[s].label, items: sorted });
     }
   } else {
     const contexts = [...new Set(visible.map((t) => t.context || 'No context'))].sort();
@@ -81,14 +88,17 @@ export function SearchPage() {
       groups.push({
         key: c,
         title: c,
-        items: visible.filter((t) => (t.context || 'No context') === c),
+        items: sortTodos(
+          visible.filter((t) => (t.context || 'No context') === c),
+          sort,
+        ),
       });
     }
   }
 
   return (
     <TodoShell active="search" onAdded={reload}>
-      <div className="mb-4 flex items-center justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted">
           {query ? (
             <>
@@ -98,19 +108,22 @@ export function SearchPage() {
             'Browse by context'
           )}
         </p>
-        <select
-          value={context}
-          onChange={(e) => setContext(e.target.value)}
-          className="max-w-44 rounded-lg border border-line bg-cream px-2 py-1.5 text-sm text-charcoal focus:border-brand focus:outline-none"
-          aria-label="Filter by context"
-        >
-          <option value="">All contexts</option>
-          {knownContexts.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={context}
+            onChange={(e) => setContext(e.target.value)}
+            className="max-w-44 rounded-lg border border-line bg-cream px-2 py-1.5 text-sm text-charcoal focus:border-brand focus:outline-none"
+            aria-label="Filter by context"
+          >
+            <option value="">All contexts</option>
+            {knownContexts.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+          <SortSelect list="search" value={sort} onChange={setSort} />
+        </div>
       </div>
       {renameBesideFilter && (
         <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">

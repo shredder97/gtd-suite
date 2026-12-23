@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
 import { SearchFilterBar, toggleValue } from '../../shared/search';
 import { listTodos } from './api';
+import { SortSelect } from './components/SortSelect';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { TodoRow } from './components/TodoRow';
 import { contextGroup, matchesContexts, matchesPeople, peopleGroup } from './contextFacet';
 import { FromProjects } from './FromProjects';
 import { useRowActions, useTodos } from './hooks';
+import { sortTodos, useListSort } from './listSort';
 import { EmptyState, LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo } from './types';
 import { useTodoMeta } from './useTodoMeta';
@@ -17,7 +19,8 @@ const NO_CONTEXT = 'No context';
  * for batching (@calls together, @errands together).
  *
  * The context grouping IS the page's purpose — flattening the groups into a sort order would
- * quietly remove the batching this page exists for. Filtering is the shared
+ * quietly remove the batching this page exists for, so the chosen sort (listSort.ts) orders
+ * the to-dos inside each group. Filtering is the shared
  * `SearchFilterBar`, page-owns-state. Under the groups, the Projects GTD work assigned
  * to the person (`FromProjects`), which is never one of Todo's own to-dos. */
 export function NextActionsPage() {
@@ -27,15 +30,19 @@ export function NextActionsPage() {
   const [search, setSearch] = useState('');
   const [contexts, setContexts] = useState<(string | number)[]>([]);
   const [people, setPeople] = useState<(string | number)[]>([]);
+  const [sort, setSort] = useListSort('next');
   const [editTodo, setEditTodo] = useState<Todo | null>(null);
   const [adding, setAdding] = useState(false);
 
   const visible = useMemo(
     () =>
-      (todos ?? []).filter(
-        (t) => matchesContexts(t.context, contexts) && matchesPeople(t.people, people) && matchesFilter(t, search),
+      sortTodos(
+        (todos ?? []).filter(
+          (t) => matchesContexts(t.context, contexts) && matchesPeople(t.people, people) && matchesFilter(t, search),
+        ),
+        sort,
       ),
-    [todos, search, contexts, people],
+    [todos, search, contexts, people, sort],
   );
 
   const starred = visible.filter((t) => t.star);
@@ -92,6 +99,7 @@ export function NextActionsPage() {
           setContexts([]);
           setPeople([]);
         }}
+        trailing={<SortSelect list="next" value={sort} onChange={setSort} />}
       />
       {failed && <LoadFailed retry={reload} />}
       {!failed && todos === null && <LoadingRows />}

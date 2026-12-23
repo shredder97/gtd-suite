@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import { SearchFilterBar } from '../../shared/search';
 import { listTodos } from './api';
+import { SortSelect } from './components/SortSelect';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { useRowActions, useTodos } from './hooks';
+import { sortTodos, useListSort } from './listSort';
 import { EmptyState, LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo } from './types';
 import { useTodoMeta } from './useTodoMeta';
-import { formatAge, matchesFilter } from './util';
+import { dueLabel, formatAge, matchesFilter, todayStr } from './util';
 
 /** Waiting-for + delegated, each row carrying its context and its age — the
  * number that tells you a follow-up is overdue. One-click reactivate to Next.
@@ -26,13 +28,33 @@ export function WaitingPage() {
   const { setStatus, after } = useRowActions(reload);
   const { projects, filters } = useTodoMeta();
   const [search, setSearch] = useState('');
+  const [sort, setSort] = useListSort('waiting');
   const [editTodo, setEditTodo] = useState<Todo | null>(null);
 
   const failed = f1 || f2;
   const loading = waiting === null || delegated === null;
 
-  const memoWaiting = useMemo(() => (waiting ?? []).filter((t) => matchesFilter(t, search)), [waiting, search]);
-  const memoDelegated = useMemo(() => (delegated ?? []).filter((t) => matchesFilter(t, search)), [delegated, search]);
+  const memoWaiting = useMemo(
+    () =>
+      sortTodos(
+        (waiting ?? []).filter((t) => matchesFilter(t, search)),
+        sort,
+      ),
+    [waiting, search, sort],
+  );
+  const memoDelegated = useMemo(
+    () =>
+      sortTodos(
+        (delegated ?? []).filter((t) => matchesFilter(t, search)),
+        sort,
+      ),
+    [delegated, search, sort],
+  );
+  const today = todayStr(new Date(), filters?.tz);
+  const dueText = (due: string) => {
+    const { text, overdue } = dueLabel(due, today);
+    return <span className={overdue ? 'font-bold text-brand-ink' : 'text-muted'}>{text}</span>;
+  };
 
   const section = (title: string, items: Todo[]) => (
     <section>
@@ -50,6 +72,17 @@ export function WaitingPage() {
                     which is what the age chip beside it is scanned against. */}
                 <p className="text-sm break-words text-charcoal">{t.title}</p>
                 {t.notes && <p className="truncate text-xs text-muted">{t.notes}</p>}
+                {/* What the sort goes by, so its order explains itself. */}
+                {(t.star || t.due_date) && (
+                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs">
+                    {t.star && (
+                      <span role="img" aria-label="Starred" className="text-amber-500">
+                        ★
+                      </span>
+                    )}
+                    {t.due_date && dueText(t.due_date)}
+                  </p>
+                )}
               </button>
               {t.context && (
                 <span className="shrink-0 rounded-full bg-sand px-2 py-0.5 text-xs text-muted">{t.context}</span>
@@ -87,6 +120,7 @@ export function WaitingPage() {
         active={search.trim() !== ''}
         activeFacetCount={0}
         onClear={() => setSearch('')}
+        trailing={<SortSelect list="waiting" value={sort} onChange={setSort} />}
       />
       {failed && <LoadFailed retry={reload} />}
       {!failed && loading && <LoadingRows />}

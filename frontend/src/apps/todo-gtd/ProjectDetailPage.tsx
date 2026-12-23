@@ -8,9 +8,11 @@ import { todoPath } from './publicMode';
 import { updateProjectStatus } from './projectActions';
 import { isTypingTarget, projectNeighbours } from './projectNav';
 import { Logo } from './components/Logo';
+import { SortSelect } from './components/SortSelect';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { TodoRow } from './components/TodoRow';
 import { useRowActions, useTodosChanged } from './hooks';
+import { sortTodos, useListSort } from './listSort';
 import { LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo, TodoProject, TodoProjectStatus } from './types';
 import { withOwnArea } from './util';
@@ -47,6 +49,7 @@ export function ProjectDetailPage() {
   const [todos, setTodos] = useState<Todo[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [newAction, setNewAction] = useState('');
+  const [sort, setSort] = useListSort('project');
   const [editTodo, setEditTodo] = useState<Todo | null>(null);
   /**
    * ONE failure line for both editable fields, TAGGED with the field it belongs to.
@@ -413,9 +416,16 @@ export function ProjectDetailPage() {
             </button>
           </form>
 
+          {todos.some((t) => t.status !== 'done' && t.status !== 'dropped') && (
+            <div className="mt-4 flex justify-end">
+              <SortSelect list="project" value={sort} onChange={setSort} />
+            </div>
+          )}
+
           <div className="mt-5 space-y-6">
             {GROUPS.map(({ title, match }) => {
-              const items = todos.filter(match);
+              const matching = todos.filter(match);
+              const items = title === FINISHED ? matching : sortTodos(matching, sort);
               return (
                 <Fragment key={title}>
                   {/* Under the working lists, above the finished ones, which only grow. */}

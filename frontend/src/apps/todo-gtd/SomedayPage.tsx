@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import { SearchFilterBar, toggleValue } from '../../shared/search';
 import { listTodos } from './api';
+import { SortSelect } from './components/SortSelect';
 import { TodoEditSheet } from './components/TodoEditSheet';
 import { TodoRow } from './components/TodoRow';
 import { contextGroup, matchesContexts } from './contextFacet';
 import { useRowActions, useTodos } from './hooks';
+import { sortTodos, useListSort } from './listSort';
 import { EmptyState, FilterEmptyState, LoadFailed, LoadingRows, TodoShell } from './TodoShell';
 import type { Todo } from './types';
 import { useTodoMeta } from './useTodoMeta';
@@ -19,11 +21,16 @@ export function SomedayPage() {
   const { projects, filters } = useTodoMeta();
   const [search, setSearch] = useState('');
   const [contexts, setContexts] = useState<(string | number)[]>([]);
+  const [sort, setSort] = useListSort('someday');
   const [editTodo, setEditTodo] = useState<Todo | null>(null);
 
   const visible = useMemo(
-    () => (todos ?? []).filter((t) => matchesContexts(t.context, contexts) && matchesFilter(t, search)),
-    [todos, search, contexts],
+    () =>
+      sortTodos(
+        (todos ?? []).filter((t) => matchesContexts(t.context, contexts) && matchesFilter(t, search)),
+        sort,
+      ),
+    [todos, search, contexts, sort],
   );
   const today = todayStr(new Date(), filters?.tz);
   const isBack = (t: Todo) => !!t.revisit_on && t.revisit_on <= today;
@@ -65,6 +72,7 @@ export function SomedayPage() {
           setSearch('');
           setContexts([]);
         }}
+        trailing={<SortSelect list="someday" value={sort} onChange={setSort} />}
       />
       {failed && <LoadFailed retry={reload} />}
       {!failed && todos === null && <LoadingRows />}
