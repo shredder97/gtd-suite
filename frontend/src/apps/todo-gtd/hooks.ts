@@ -6,7 +6,7 @@ import { todoKey } from './todoDraft';
 import { toast } from '../../shared/toast/toast';
 import type { Todo, TodoStatus } from './types';
 import { dropUndo, queueUndo, takeAll, takeEntry, type UndoEntry } from './undoQueue';
-import { refreshMeta } from './useTodoMeta';
+import { refetchMeta, refreshMeta } from './useTodoMeta';
 
 /** Reopening a completed repeating todo leaves its already-spawned successor in
  *  place — the backend spawns on the transition INTO done and never unspawns
@@ -62,7 +62,7 @@ export async function refreshLists(): Promise<void> {
   loading.clear();
   notifyTodosChanged();
   refreshListeners.forEach((l) => l());
-  await refreshMeta();
+  await refetchMeta();
   await Promise.allSettled([...loading]);
 }
 

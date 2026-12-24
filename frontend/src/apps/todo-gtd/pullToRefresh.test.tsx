@@ -32,6 +32,7 @@ import { ProjectsPage } from './ProjectsPage';
 import { bootstrap, resetSession } from './session';
 import { TodayPage } from './TodayPage';
 import { TodoShell } from './TodoShell';
+import { useListTz } from './useTodoMeta';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -144,6 +145,30 @@ describe('pull to refresh', () => {
       await vi.advanceTimersByTimeAsync(600);
     });
     expect(spinner()).toBeNull();
+  });
+
+  it('does not wait for a stuck meta request, whose late answer never replaces the newer one', async () => {
+    let late!: (filters: unknown) => void;
+    api.getFilters.mockReturnValueOnce(new Promise((r) => (late = r)));
+    const Tz = () => <p id="tz">{useListTz()}</p>;
+    await show(
+      <>
+        <TodayPage />
+        <Tz />
+      </>,
+    );
+    const tz = () => container.querySelector('#tz')!.textContent;
+    const filters = (zone: string) => ({ contexts: [], tags: [], status_counts: {}, tz: zone });
+    vi.useFakeTimers();
+    api.getFilters.mockResolvedValueOnce(filters('America/Chicago'));
+    await pull(150);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect([spinner(), tz()]).toEqual([null, 'America/Chicago']);
+
+    await act(async () => late(filters('Europe/Paris')));
+    expect(tz()).toBe('America/Chicago');
   });
 
   it('leaves every other gesture alone', async () => {
