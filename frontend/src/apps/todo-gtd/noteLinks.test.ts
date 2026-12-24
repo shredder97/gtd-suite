@@ -50,6 +50,28 @@ describe('noteLinks', () => {
     ]);
   });
 
+  it('keeps an apostrophe inside a path, not one around the address or after its name', () => {
+    expect(
+      noteLinks(
+        "https://en.wikipedia.org/wiki/O'Reilly_Media, https://en.wikipedia.org/wiki/McDonald's. 'https://a.com/x' and https://b.com's page",
+      ),
+    ).toEqual([
+      "https://en.wikipedia.org/wiki/O'Reilly_Media",
+      "https://en.wikipedia.org/wiki/McDonald's",
+      'https://a.com/x',
+      'https://b.com',
+    ]);
+  });
+
+  it('keeps a closing _ or ~ of the address, and drops strikethrough marks around it', () => {
+    expect(noteLinks('https://a.com/d?token=abc_ https://b.com/~ ~~https://c.com/x~~ **https://d.com/y**')).toEqual([
+      'https://a.com/d?token=abc_',
+      'https://b.com/~',
+      'https://c.com/x',
+      'https://d.com/y',
+    ]);
+  });
+
   it('never makes a link of another scheme', () => {
     expect(noteLinks('javascript:alert(1) data:text/html,hi ftp://a.com file:///etc/passwd')).toEqual([]);
   });
