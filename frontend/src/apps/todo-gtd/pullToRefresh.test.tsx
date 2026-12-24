@@ -135,6 +135,17 @@ describe('pull to refresh', () => {
     expect(container.textContent).toContain("Couldn't load todos.");
   });
 
+  it('does not wait for a load from before the pull that never answers', async () => {
+    api.todayTodos.mockReturnValueOnce(new Promise(() => {}));
+    await show(<TodayPage />);
+    vi.useFakeTimers();
+    await pull(150);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(600);
+    });
+    expect(spinner()).toBeNull();
+  });
+
   it('leaves every other gesture alone', async () => {
     await show(<TodayPage />);
     api.todayTodos.mockClear();

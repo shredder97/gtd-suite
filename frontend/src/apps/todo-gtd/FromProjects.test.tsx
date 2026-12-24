@@ -440,6 +440,22 @@ describe('the "From Projects GTD" group', () => {
     expect([box('Book the inspection').checked, undo('Book the inspection')?.textContent]).toEqual([true, 'Undo']);
   });
 
+  it('keeps a row whose Undo is still out when a refresh answers without it', async () => {
+    projects.completeItem.mockResolvedValueOnce(todo({ completed: true }));
+    await show();
+    await click(box('Book the inspection'));
+    let undone!: (item: Item) => void;
+    projects.completeItem.mockReturnValueOnce(new Promise((r) => (undone = r)));
+    await click(undo('Book the inspection')!);
+    projects.getAssignments.mockResolvedValueOnce({ todos: [], cards: [card()] });
+    await act(async () => {
+      await refreshLists();
+    });
+    expect(box('Book the inspection').disabled).toBe(true);
+    await act(async () => undone(todo()));
+    expect([box('Book the inspection').checked, box('Book the inspection').disabled]).toEqual([false, false]);
+  });
+
   it('checks off a repeating to-do and card as any other; the next one waits for a reload', async () => {
     const weekly = card({ repeat: 'every_week' });
     projects.getAssignments.mockResolvedValue({ todos: [todo({ repeat: 'every_week' })], cards: [weekly] });

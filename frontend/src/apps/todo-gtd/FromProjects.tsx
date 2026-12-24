@@ -46,6 +46,8 @@ interface Row {
   error: string;
 }
 
+const byDue = (a: Row, b: Row) => (a.due ?? '9').localeCompare(b.due ?? '9');
+
 function toRows({ todos, cards }: { todos: Item[]; cards: Card[] }): Row[] {
   const open = { done: false, busy: false, error: '' };
   return [
@@ -73,7 +75,14 @@ function toRows({ todos, cards }: { todos: Item[]; cards: Card[] }): Row[] {
       version: c.version,
     })),
     // Soonest due first, the undated last: '9' sorts after any date.
-  ].sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'));
+  ].sort(byDue);
+}
+
+/** The rows as just read, but one whose write is still out stays as it is: a to-do being
+ *  re-opened is not in the read yet, and its write's answer needs a row to land on. */
+function keepBusy(all: Row[], fresh: Row[]): Row[] {
+  const busy = all.filter((r) => r.busy);
+  return [...busy, ...fresh.filter((r) => !busy.some((b) => b.key === r.key))].sort(byDue);
 }
 
 /** The group, or nothing: with Projects GTD off, with nothing assigned, and while one
@@ -94,7 +103,7 @@ export function FromProjects({ search, facets }: { search: string; facets: boole
     const seq = ++loadSeq.current;
     return trackLoad(getAssignments()).then(
       (mine) => {
-        if (seq === loadSeq.current) setRows(toRows(mine));
+        if (seq === loadSeq.current) setRows((all) => keepBusy(all, toRows(mine)));
         return true;
       },
       () => false,

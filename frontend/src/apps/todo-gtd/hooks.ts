@@ -56,8 +56,10 @@ export function trackLoad<T>(load: Promise<T>): Promise<T> {
 
 /** Pull to refresh: reload whatever list is showing, and the shared meta. Resolves once
  *  both have answered (a failed list shows its own Retry). A page starts its load on the
- *  render after the broadcast, long before the meta is back, so the meta is waited for first. */
+ *  render after the broadcast, long before the meta is back, so the meta is waited for first.
+ *  Loads from before the pull are not waited for: every page starts its own again. */
 export async function refreshLists(): Promise<void> {
+  loading.clear();
   notifyTodosChanged();
   refreshListeners.forEach((l) => l());
   await refreshMeta();
