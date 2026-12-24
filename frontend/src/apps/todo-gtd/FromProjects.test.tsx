@@ -381,6 +381,49 @@ describe('the "From Projects GTD" group', () => {
     expect([box('Order the umbrellas').checked, box('Order the umbrellas').disabled]).toEqual([false, false]);
   });
 
+  it('shows the latest of a changed card though another row was checked off meanwhile', async () => {
+    let done!: (item: Item) => void;
+    projects.completeItem.mockReturnValueOnce(new Promise((r) => (done = r)));
+    projects.updateCard.mockRejectedValueOnce(changed());
+    await show();
+    await click(box('Book the inspection'));
+    let answer!: (mine: { todos: Item[]; cards: Card[] }) => void;
+    projects.getAssignments.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    await click(box('Order the umbrellas'));
+
+    // The other row's write answers first, then the read, which began before it.
+    await act(async () => done(todo({ completed: true })));
+    const latest = card({ title: 'Order six umbrellas', version: 7 });
+    await act(async () => answer({ todos: [todo()], cards: [latest] }));
+    expect(alerts(group())).toEqual([CARD_CHANGED]);
+    expect(rows()).toHaveLength(2);
+    expect(box('Book the inspection').checked).toBe(true);
+
+    projects.updateCard.mockResolvedValueOnce(completed(latest));
+    await click(box('Order six umbrellas'));
+    expect(projects.updateCard).toHaveBeenLastCalledWith(21, { completed: true, version: 7 });
+  });
+
+  it('claims the latest only once the newest read has landed', async () => {
+    projects.updateCard.mockRejectedValueOnce(changed());
+    await show();
+    let older!: (mine: { todos: Item[]; cards: Card[] }) => void;
+    let newer!: (mine: { todos: Item[]; cards: Card[] }) => void;
+    projects.getAssignments
+      .mockReturnValueOnce(new Promise((r) => (older = r)))
+      .mockReturnValueOnce(new Promise((r) => (newer = r)));
+    await click(box('Order the umbrellas'));
+    await act(async () => {
+      void refreshLists();
+    });
+    await act(async () => older({ todos: [], cards: [card()] }));
+    expect(alerts(group())).toEqual([]);
+    await act(async () => newer({ todos: [], cards: [card({ title: 'Order six umbrellas', version: 7 })] }));
+    expect(alerts(group())).toEqual([CARD_CHANGED]);
+    expect(rows()).toHaveLength(1);
+    expect(box('Order six umbrellas').checked).toBe(false);
+  });
+
   it('leaves the row unchecked, with the reason, when a completion fails', async () => {
     const why = 'This to-do is in the trash.';
     projects.completeItem.mockRejectedValue(new ApiError(400, why, `API error 400: ${why}`));
