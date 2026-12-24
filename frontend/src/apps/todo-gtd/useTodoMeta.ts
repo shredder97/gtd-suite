@@ -28,19 +28,14 @@ let inflight: Promise<void> | null = null;
 let inflightOwner = '';
 // At most one follow-up fetch chained behind `inflight` — see refreshMeta.
 let queued: Promise<void> | null = null;
-// Fetches are numbered as they start, so an old one that answers late never replaces a newer one's.
-let started = 0;
-let committed = 0;
 
 async function fetchMeta(owner: string): Promise<void> {
-  const seq = ++started;
   try {
     const [filters, projects] = await Promise.all([getFilters(), listProjects()]);
     // Commit only if the owner hasn't changed mid-flight: a late response
     // fetched for a PREVIOUS list must neither overwrite the new owner's cache
     // nor be shown to them.
-    if (cacheOwner === owner && seq > committed) {
-      committed = seq;
+    if (cacheOwner === owner) {
       cache = { filters, projects, loaded: true };
       listeners.forEach((l) => l(cache));
     }
@@ -78,22 +73,13 @@ function startFetch(): Promise<void> {
 export function refreshMeta(): Promise<void> {
   if (inflight && inflightOwner === cacheOwner) {
     if (!queued) {
-      const next: Promise<void> = inflight.then(() => {
-        // A pull to refresh has fetched since: that answers for this one too.
-        if (queued !== next) return inflight ?? undefined;
+      queued = inflight.then(() => {
         queued = null;
         return startFetch();
       });
-      queued = next;
     }
     return queued;
   }
-  return startFetch();
-}
-
-/** Pull to refresh: fetch now, not behind a fetch already out, which may be stuck. */
-export function refetchMeta(): Promise<void> {
-  queued = null;
   return startFetch();
 }
 

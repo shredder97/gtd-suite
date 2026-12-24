@@ -9,6 +9,10 @@ const MAX = 88;
 const DRAG = 0.5;
 /** A quick answer still shows the spinner long enough to be seen. */
 const MIN_SPIN_MS = 500;
+/** Requests have no timeout of their own: past this a stuck one no longer holds up the next pull. */
+const MAX_SPIN_MS = 10_000;
+
+const wait = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 
 /** Text in the field being typed in: a reload could take it away. */
 function isTyping(): boolean {
@@ -76,7 +80,7 @@ export function PullToRefresh({ onRefresh }: { onRefresh: () => Promise<void> })
       if (!go) return;
       busy = true;
       setRefreshing(true);
-      void Promise.allSettled([onRefreshRef.current(), new Promise((done) => setTimeout(done, MIN_SPIN_MS))]).then(
+      void Promise.allSettled([Promise.race([onRefreshRef.current(), wait(MAX_SPIN_MS)]), wait(MIN_SPIN_MS)]).then(
         () => {
           busy = false;
           if (!gone) setRefreshing(false);

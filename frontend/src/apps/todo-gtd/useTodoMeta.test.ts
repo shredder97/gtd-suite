@@ -98,28 +98,6 @@ describe('refreshMeta revalidation', () => {
     expect(listProjectsMock).toHaveBeenCalledTimes(2);
   });
 
-  it('refetchMeta fetches at once past a stuck fetch, and later mutations queue behind the new one', async () => {
-    const stuck = deferred<typeof FILTERS>();
-    const pulled = deferred<typeof FILTERS>();
-    getFiltersMock.mockReturnValueOnce(stuck.promise).mockReturnValueOnce(pulled.promise);
-    const { refetchMeta, refreshMeta } = await loadModule();
-    void refreshMeta();
-    void refreshMeta(); // queued behind the stuck one
-    const pull = refetchMeta();
-    expect(listProjectsMock).toHaveBeenCalledTimes(2);
-
-    const afterWrite = refreshMeta();
-    pulled.resolve(FILTERS);
-    await pull;
-    await afterWrite;
-    expect(listProjectsMock).toHaveBeenCalledTimes(3);
-
-    // The stuck one answering at last starts nothing more.
-    stuck.resolve(FILTERS);
-    await new Promise((r) => setTimeout(r));
-    expect(listProjectsMock).toHaveBeenCalledTimes(3);
-  });
-
   it('keeps the last good snapshot when a refresh fails', async () => {
     // stale-while-revalidate: a failed revalidation must not blank the cache.
     listProjectsMock.mockRejectedValueOnce(new Error('offline'));

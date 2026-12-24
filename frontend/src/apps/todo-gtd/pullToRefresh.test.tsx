@@ -18,6 +18,8 @@ const api = vi.hoisted(() => ({
   todayTodos: vi.fn(),
   updateTodo: vi.fn(),
   createTodo: vi.fn(),
+  getReviewStatus: vi.fn(),
+  markReviewDone: vi.fn(),
 }));
 vi.mock('./api', () => api);
 const projects = vi.hoisted(() => ({ getAssignments: vi.fn() }));
@@ -29,10 +31,10 @@ vi.mock('../projects-gtd/api', async (original) => ({
 import { notifyTodosChanged } from './hooks';
 import { NextActionsPage } from './NextActionsPage';
 import { ProjectsPage } from './ProjectsPage';
+import { ReviewPage } from './ReviewPage';
 import { bootstrap, resetSession } from './session';
 import { TodayPage } from './TodayPage';
 import { TodoShell } from './TodoShell';
-import { useListTz } from './useTodoMeta';
 
 let container: HTMLDivElement;
 let root: Root;
@@ -73,6 +75,7 @@ beforeEach(async () => {
   api.listProjectLinks.mockResolvedValue([]);
   api.listTodos.mockResolvedValue([]);
   api.todayTodos.mockResolvedValue([]);
+  api.getReviewStatus.mockResolvedValue({});
   projects.getAssignments.mockResolvedValue({ todos: [], cards: [] });
   await bootstrap();
   container = document.createElement('div');
@@ -136,39 +139,34 @@ describe('pull to refresh', () => {
     expect(container.textContent).toContain("Couldn't load todos.");
   });
 
-  it('does not wait for a load from before the pull that never answers', async () => {
+  it('gives up on a request that never answers, so the next pull works', async () => {
     api.todayTodos.mockReturnValueOnce(new Promise(() => {}));
     await show(<TodayPage />);
     vi.useFakeTimers();
+    const later = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
     await pull(150);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
+    await later(9000);
+    expect(spinner()).not.toBeNull();
+    await later(1000);
     expect(spinner()).toBeNull();
+    api.todayTodos.mockClear();
+    await pull(150);
+    expect(api.todayTodos).toHaveBeenCalledTimes(1);
   });
 
-  it('does not wait for a stuck meta request, whose late answer never replaces the newer one', async () => {
-    let late!: (filters: unknown) => void;
-    api.getFilters.mockReturnValueOnce(new Promise((r) => (late = r)));
-    const Tz = () => <p id="tz">{useListTz()}</p>;
-    await show(
-      <>
-        <TodayPage />
-        <Tz />
-      </>,
+  it('drops an older Review answer that lands after the pull', async () => {
+    let older!: (projects: unknown[]) => void;
+    api.listProjects.mockImplementation((status?: string) =>
+      status === 'active' && !older ? new Promise((r) => (older = r)) : Promise.resolve([]),
     );
-    const tz = () => container.querySelector('#tz')!.textContent;
-    const filters = (zone: string) => ({ contexts: [], tags: [], status_counts: {}, tz: zone });
-    vi.useFakeTimers();
-    api.getFilters.mockResolvedValueOnce(filters('America/Chicago'));
+    await show(<ReviewPage />);
     await pull(150);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(600);
-    });
-    expect([spinner(), tz()]).toEqual([null, 'America/Chicago']);
-
-    await act(async () => late(filters('Europe/Paris')));
-    expect(tz()).toBe('America/Chicago');
+    const stalled = { id: 3, name: 'Paint the fence', status: 'active', open_count: 0, next_action_count: 0 };
+    await act(async () => older([stalled]));
+    expect(container.textContent).not.toContain('Paint the fence');
   });
 
   it('leaves every other gesture alone', async () => {

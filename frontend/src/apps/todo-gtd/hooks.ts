@@ -6,7 +6,7 @@ import { todoKey } from './todoDraft';
 import { toast } from '../../shared/toast/toast';
 import type { Todo, TodoStatus } from './types';
 import { dropUndo, queueUndo, takeAll, takeEntry, type UndoEntry } from './undoQueue';
-import { refetchMeta, refreshMeta } from './useTodoMeta';
+import { refreshMeta } from './useTodoMeta';
 
 /** Reopening a completed repeating todo leaves its already-spawned successor in
  *  place — the backend spawns on the transition INTO done and never unspawns
@@ -56,13 +56,11 @@ export function trackLoad<T>(load: Promise<T>): Promise<T> {
 
 /** Pull to refresh: reload whatever list is showing, and the shared meta. Resolves once
  *  both have answered (a failed list shows its own Retry). A page starts its load on the
- *  render after the broadcast, long before the meta is back, so the meta is waited for first.
- *  Loads from before the pull are not waited for: every page starts its own again. */
+ *  render after the broadcast, long before the meta is back, so the meta is waited for first. */
 export async function refreshLists(): Promise<void> {
-  loading.clear();
   notifyTodosChanged();
   refreshListeners.forEach((l) => l());
-  await refetchMeta();
+  await refreshMeta();
   await Promise.allSettled([...loading]);
 }
 

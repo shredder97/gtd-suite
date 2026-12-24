@@ -46,8 +46,6 @@ interface Row {
   error: string;
 }
 
-const byDue = (a: Row, b: Row) => (a.due ?? '9').localeCompare(b.due ?? '9');
-
 function toRows({ todos, cards }: { todos: Item[]; cards: Card[] }): Row[] {
   const open = { done: false, busy: false, error: '' };
   return [
@@ -75,14 +73,7 @@ function toRows({ todos, cards }: { todos: Item[]; cards: Card[] }): Row[] {
       version: c.version,
     })),
     // Soonest due first, the undated last: '9' sorts after any date.
-  ].sort(byDue);
-}
-
-/** The rows as just read, but one whose write is still out, or has answered since the read
- *  began (`written`), stays as it is: the read may be from before that write. */
-function merge(all: Row[], fresh: Row[], written: Set<string>): Row[] {
-  const kept = all.filter((r) => r.busy || written.has(r.key));
-  return [...kept, ...fresh.filter((r) => !kept.some((k) => k.key === r.key))].sort(byDue);
+  ].sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'));
 }
 
 /** The group, or nothing: with Projects GTD off, with nothing assigned, and while one
@@ -96,23 +87,20 @@ export function FromProjects({ search, facets }: { search: string; facets: boole
   const today = todayStr(new Date(), useListTz());
 
   // An extra: when it cannot be read, the page shows without it. Answers whether it was read.
-  // Only the latest read lands; an older one answers what that one does. `writtenBy` names
-  // the rows written since the latest read began, which it may still show as they were.
-  const latest = useRef<Promise<boolean> | null>(null);
-  const writtenBy = useRef(new Set<string>());
-  const load = useCallback((): Promise<boolean> => {
-    const written = new Set<string>();
-    writtenBy.current = written;
-    const read: Promise<boolean> = getAssignments().then(
+  // Only the latest read lands, and none while a row's write is out or after one that ended
+  // since: it may be from before the write. So a pull during a save leaves the group as it is.
+  // `always` is a changed card's own read, which has to land.
+  const loadSeq = useRef(0);
+  const saving = useRef(0);
+  const load = useCallback((always = false) => {
+    const seq = ++loadSeq.current;
+    return trackLoad(getAssignments()).then(
       (mine) => {
-        if (latest.current !== read) return latest.current ?? false;
-        setRows((all) => merge(all, toRows(mine), written));
+        if (always || (seq === loadSeq.current && saving.current === 0)) setRows(toRows(mine));
         return true;
       },
       () => false,
     );
-    latest.current = read;
-    return trackLoad(read);
   }, []);
   useEffect(() => {
     if (on) void load();
@@ -130,18 +118,20 @@ export function FromProjects({ search, facets }: { search: string; facets: boole
    *  since it was read (409) is left alone: the group says so and shows the latest.
    *  Any other failure leaves the row as it was, with the reason under it. */
   const write = async (row: Row, call: () => Promise<Partial<Row>>, fallback: string) => {
+    saving.current++;
     patch(row.key, { busy: true, error: '' });
     setNote('');
     try {
-      const change = await call();
-      writtenBy.current.add(row.key);
+      const change = await call().finally(() => {
+        saving.current--;
+        loadSeq.current++;
+      });
       patch(row.key, { busy: false, ...change });
     } catch (e) {
       const changed = row.card !== null && e instanceof ApiError && e.status === 409;
-      if (!changed) writtenBy.current.add(row.key); // a read in flight must not wipe the reason
       patch(row.key, { busy: false, error: changed ? '' : apiErrorMessage(e, fallback) });
       // The message says "showing the latest" only once the latest has been read.
-      if (changed) setNote((await load()) ? CARD_CHANGED : CARD_CHANGED_UNREAD);
+      if (changed) setNote((await load(true)) ? CARD_CHANGED : CARD_CHANGED_UNREAD);
     }
   };
 

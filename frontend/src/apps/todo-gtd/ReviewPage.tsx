@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { compareTimestampsAsc } from '../../core/utils/date';
 import { getReviewStatus, listProjects, listTodos, markReviewDone, type ReviewStatus } from './api';
@@ -46,7 +46,10 @@ export function ReviewPage() {
       .finally(() => setMarking(false));
   };
 
+  // A slow answer overtaken by a newer load (an undo, a pull to refresh) is dropped.
+  const loadSeq = useRef(0);
   const load = () => {
+    const seq = ++loadSeq.current;
     trackLoad(
       Promise.all([
         // Deferred next actions included — they still cover their project.
@@ -61,6 +64,7 @@ export function ReviewPage() {
       ]),
     )
       .then(([next, waiting, delegated, activeProjects, nextNow]) => {
+        if (seq !== loadSeq.current) return;
         const stale = [...nextNow, ...waiting, ...delegated]
           .filter((t) => daysSince(t.updated_at) >= STALE_DAYS)
           .sort((a, b) => compareTimestampsAsc(a.updated_at, b.updated_at));
@@ -75,7 +79,9 @@ export function ReviewPage() {
         });
         setFailed(false);
       })
-      .catch(() => setFailed(true));
+      .catch(() => {
+        if (seq === loadSeq.current) setFailed(true);
+      });
   };
   useEffect(load, []);
   // Review owns its own fetch, so the undo broadcast has to be taken explicitly.
