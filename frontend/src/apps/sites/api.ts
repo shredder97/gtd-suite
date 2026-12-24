@@ -2,7 +2,7 @@
 // app's fetch, which names the session's list (X-List) and handles signed-out,
 // put-away and list-changed answers the same way for every app.
 import { todoFetch } from '../todo-gtd/api';
-import type { Site, SiteCaps, SiteFolder, SiteRecords } from './types';
+import type { Site, SiteCaps, SiteFolder, SiteRecords, SiteViews } from './types';
 
 function send<T>(method: string, sub: string, body?: unknown): Promise<T> {
   return todoFetch<T>(sub, { method, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -24,10 +24,18 @@ export function createLink(link: { url: string; name?: string; short_name?: stri
   return send('POST', '/sites/links', link);
 }
 
+export function copySite(id: number): Promise<Site> {
+  return send('POST', `/sites/${id}/copy`);
+}
+
 export function updateSite(
   id: number,
   fields: {
+    expires?: string;
     status?: Site['status'];
+    /** New content: the address and everything else about the page stay. */
+    content?: string;
+    format?: 'markdown' | 'html';
     title?: string;
     password?: string;
     data?: Site['data'];
@@ -36,6 +44,11 @@ export function updateSite(
   } & Filing,
 ): Promise<Site> {
   return send('PUT', `/sites/${id}`, fields);
+}
+
+/** Whether this page or link could claim a Super Short name now (why not, if not); no name: a free made-up one. */
+export function checkShortName(id: number, name?: string): Promise<{ name: string; free: boolean; why?: string }> {
+  return todoFetch(`/sites/${id}/short-name${name === undefined ? '' : `?name=${encodeURIComponent(name)}`}`);
 }
 
 /** Gone for good: the one delete in the suite, and only here, never from an agent. */
@@ -57,4 +70,8 @@ export async function downloadZip(id: number): Promise<void> {
   const { url } = await send<{ url: string }>('POST', `/sites/${id}/zip-link`);
   const a = Object.assign(document.createElement('a'), { href: url, download: `site-${id}.zip` });
   a.click();
+}
+
+export function readSiteViews(id: number, days: number): Promise<SiteViews> {
+  return todoFetch(`/sites/${id}/views?days=${days}`);
 }

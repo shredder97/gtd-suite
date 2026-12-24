@@ -9,8 +9,10 @@ person decides); agents can only unpublish.
     POST   /sites                    a new page
     POST   /sites/links              a new short link
     GET    /sites/{id}               one page (with its content) or link
-    PUT    /sites/{id}               content, format, title and/or status, all or nothing
+    POST   /sites/{id}/copy          a copy at a new address
+    PUT    /sites/{id}               content, format, title, status and/or expiry, all or nothing
     DELETE /sites/{id}               gone for good
+    GET    /sites/{id}/views?days=30  daily views for the last 7, 30, 90 or 365 days
     GET    /sites/{id}/data           records newest first, before cursor
     DELETE /sites/{id}/data           clear records (the browser only)
 """
@@ -29,7 +31,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.routing import APIRoute
 
-from backend import agent_cmd, sites, db, settings, objectstore, ratelimit
+from backend import agent_cmd, common, sites, db, settings, objectstore, ratelimit
 from backend.models import AppSwitch, SiteCreate, SiteLinkCreate, SiteUpdate
 from backend.router import _NO_STORE, _call, active_owner
 
@@ -84,7 +86,15 @@ def list_sites(
 @router.post("/sites")
 def create_page(body: SiteCreate, owner: int = Depends(active_owner)):
     return _call(
-        sites.publish, owner, body.content, body.format, body.title, body.name, note=body.note, folder=body.folder
+        sites.publish,
+        owner,
+        body.content,
+        body.format,
+        body.title,
+        body.name,
+        note=body.note,
+        folder=body.folder,
+        expires=body.expires,
     )
 
 
@@ -99,6 +109,7 @@ def create_link(body: SiteLinkCreate, owner: int = Depends(active_owner)):
         short_name=body.short_name,
         note=body.note,
         folder=body.folder,
+        expires=body.expires,
     )
 
 
@@ -108,7 +119,9 @@ def own_host(body: AppSwitch, owner: int = Depends(active_owner)):
         if (
             not body.on
             and conn.execute(
-                "SELECT 1 FROM sites WHERE list_id = ? AND layout = 'files' AND status = 'published' LIMIT 1", (owner,)
+                "SELECT 1 FROM sites WHERE list_id = ? AND layout = 'files' AND status = 'published' "
+                "AND (owner_expires_at IS NULL OR owner_expires_at > ?) LIMIT 1",
+                (owner, common.now_iso()),
             ).fetchone()
         ):
             return JSONResponse(
@@ -120,9 +133,20 @@ def own_host(body: AppSwitch, owner: int = Depends(active_owner)):
     return {"sites_own_host": body.on}
 
 
+@router.get("/sites/{site_id}/short-name")
+def short_name_check(site_id: int, name: str | None = None, owner: int = Depends(active_owner)):
+    """Whether this page or link could claim the name, for the panel's live hint; no name: a suggestion."""
+    return _call(sites.short_name_check, owner, name, site_id)
+
+
 @router.get("/sites/{site_id}")
 def get_site(site_id: int, owner: int = Depends(active_owner)):
     return _call(sites.get_site, owner, site_id)
+
+
+@router.post("/sites/{site_id}/copy")
+def copy_site(site_id: int, owner: int = Depends(active_owner)):
+    return _call(sites.duplicate, owner, site_id)
 
 
 @router.put("/sites/{site_id}")
@@ -132,6 +156,7 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
             sites.update,
             owner,
             site_id,
+            body_only=True,
             content=body.content,
             fmt=body.format,
             title=body.title,
@@ -139,6 +164,7 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
             password=body.password,
             note=body.note,
             folder=body.folder,
+            expires=body.expires,
             data=body.data,
             short_name=body.short_name,
         )
@@ -154,6 +180,11 @@ def update_site(site_id: int, body: SiteUpdate, owner: int = Depends(active_owne
 def delete_site(site_id: int, owner: int = Depends(active_owner)):
     _call(sites.delete_site, owner, site_id)
     return {"ok": True}
+
+
+@router.get("/sites/{site_id}/views")
+def read_views(site_id: int, days: int = 30, owner: int = Depends(active_owner)):
+    return _call(sites.views_by_day, owner, site_id, days)
 
 
 @router.get("/sites/{site_id}/data")
